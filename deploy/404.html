@@ -5,18 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Page not found</title>
     <script>
-      // GitHub Pages shows this page for any address without a file behind it.
-      // Inside the OwnLedger app (a single-page app) that is a normal page, so
-      // send it to the app's start page with the route after "?/". The app puts
-      // the original address back (src/pwa/redirect.ts). "&" is written as
-      // "~and~" so the original query string can follow.
+      // GitHub Pages shows this page (from the site's root) for any address
+      // without a file behind it. Inside a single-page app that is a normal
+      // page, so send it to the app's start page with the route after "?/".
+      // The app puts the original address back (src/pwa/redirect.ts). "&" is
+      // written as "~and~" so the original query string can follow.
+      // Shared by every single-page app on the site: keep this copy and
+      // OwnLedger's deploy/404.html the same (plan.md D-010).
       ;(function (window) {
+        var APP_BASES = ['/ownledger/', '/nine-moons/']
         var location = window.location
-        var base = '/ownledger/'
-        if (location.pathname.indexOf(base) !== 0) return
-        var route = location.pathname.slice(base.length).replace(/&/g, '~and~')
-        var query = location.search ? '&' + location.search.slice(1).replace(/&/g, '~and~') : ''
-        location.replace(base + '?/' + route + query + location.hash)
+        for (var i = 0; i < APP_BASES.length; i++) {
+          var base = APP_BASES[i]
+          if (location.pathname.indexOf(base) !== 0) continue
+          var route = location.pathname.slice(base.length).replace(/&/g, '~and~')
+          var query = location.search ? '&' + location.search.slice(1).replace(/&/g, '~and~') : ''
+          location.replace(base + '?/' + route + query + location.hash)
+          return
+        }
       })(window)
     </script>
     <style>
