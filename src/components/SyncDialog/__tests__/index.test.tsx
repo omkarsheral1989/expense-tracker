@@ -205,3 +205,27 @@ describe('the sync dialog and the browser\'s Back button (PRD 5.19)', () => {
     expect(window.history.state?.overlay).toBeUndefined()
   })
 })
+
+describe('the logs button', () => {
+  const failedStep = [{ key: 'backup', label: 'Backup', status: 'error' as const, detail: "Couldn't back up." }]
+  const button = () => screen.queryByRole('button', { name: /Download logs$/ })
+
+  it('is not offered while a run goes on, even with a failed line, and is once it has ended', async () => {
+    await startRun()
+    act(() => useSyncStore.setState({ steps: failedStep }))
+    expect(button()).not.toBeInTheDocument()
+
+    act(() => useSyncStore.getState().finish())
+
+    expect(button()).toBeInTheDocument()
+  })
+
+  it('is not offered when nothing failed', async () => {
+    await startRun()
+    act(() => useSyncStore.setState({ steps: [{ key: 'backup', label: 'Backup', status: 'done', detail: 'Backed up' }] }))
+    act(() => useSyncStore.getState().finish())
+
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+    expect(button()).not.toBeInTheDocument()
+  })
+})

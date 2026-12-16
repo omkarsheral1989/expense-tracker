@@ -6,6 +6,7 @@ import { setUpTestDatabase } from '../../../testing/database.ts'
 import { addTestExpense, personIdOf } from '../../../testing/expenses.ts'
 import { createFakeDrive } from '../../../testing/fakeDrive.ts'
 import { createTestGroup } from '../../../testing/groups.ts'
+import { captureLogs } from '../../../testing/logs.ts'
 import { DriveAuthError, DriveError } from '../../driveService'
 import { expenseService } from '../../expenseService'
 import { photoService } from '../../photoService'
@@ -14,6 +15,7 @@ import { syncService } from '../index.ts'
 import type { PhotoProgress } from '../types.ts'
 
 const testDb = setUpTestDatabase()
+const logs = captureLogs()
 const omkar = { email: 'omkar@gmail.com', name: 'Omkar' }
 
 let store: PhotoStore
@@ -244,5 +246,33 @@ describe('syncService.restorePhotos', () => {
     vi.spyOn(drive.client, 'downloadBlob').mockRejectedValue(new DriveAuthError())
 
     await expect(syncService.restorePhotos(testDb.db, drive.client, store)).rejects.toBeInstanceOf(DriveAuthError)
+  })
+})
+
+describe('a photo that fails is logged', () => {
+  const lines = (message: string) => logs.lines.filter((line) => line.message === message)
+
+  it('says which photo failed to upload, and why', async () => {
+    const { ids } = await expenseWithPhotos(1)
+    const drive = createFakeDrive()
+    vi.spyOn(drive.client, 'createFile').mockRejectedValue(new DriveError(403, 'Refused'))
+
+    await syncService.backUpPhotos(testDb.db, drive.client, store)
+
+    expect(lines('Photo upload failed')).toMatchObject([
+      { level: 'warn', fields: { photoId: ids[0], type: 'image/jpeg', error: 'DriveError', status: 403 } },
+    ])
+  })
+
+  it('says which photo failed to download, and why', async () => {
+    const { ids } = await expenseWithPhotos(1)
+    const drive = createFakeDrive()
+    await syncService.backUp(testDb.db, drive.client, await personIdOf(testDb.db, omkar.email))
+    await syncService.backUpPhotos(testDb.db, drive.client, store)
+    vi.spyOn(drive.client, 'downloadBlob').mockRejectedValue(new Error('broken'))
+
+    await syncService.restorePhotos(testDb.db, drive.client, photoService.open(crypto.randomUUID()))
+
+    expect(lines('Photo download failed')).toMatchObject([{ level: 'warn', fields: { photoId: ids[0], reason: 'broken' } }])
   })
 })

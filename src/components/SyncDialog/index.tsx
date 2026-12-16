@@ -12,6 +12,7 @@ import { syncService } from '../../services/syncService'
 import { useSyncStore } from '../../stores/useSyncStore'
 import type { SyncScope, SyncStep } from '../../stores/useSyncStore/types.ts'
 import { AdaptiveDialog } from '../AdaptiveDialog'
+import { DownloadLogsButton } from '../DownloadLogsButton'
 import { EMPTY_ORDER, nextOrder, sameOrder, type LineOrder } from './utils.ts'
 
 const { Text } = Typography
@@ -116,13 +117,17 @@ export function SyncDialog() {
     )
   }
 
+  // Offered once a run has ended with something wrong, to report it with.
+  const failed = !running && steps.some((step) => step.status === 'error')
+
   function renderFooter() {
     return (
-      <Flex justify="space-between" align="center" gap={12}>
+      <Flex justify="space-between" align="center" gap={12} wrap>
         <Text type="secondary">
           {lastSynced && `Last synced ${dateService.formatTimeAgo(lastSynced, new Date(), navigator.language)}`}
         </Text>
-        <Flex gap={8}>
+        <Flex gap={8} wrap justify="flex-end" style={{ marginInlineStart: 'auto' }}>
+          {failed && <DownloadLogsButton />}
           {resume && !running && (
             // Called from this click, so Google's window may open.
             <Button type="primary" onClick={resume}>

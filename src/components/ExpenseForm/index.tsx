@@ -7,6 +7,7 @@ import { accountService } from '../../services/accountService'
 import type { AccountSummary, PaymentMethodInput } from '../../services/accountService/types.ts'
 import { currencyService } from '../../services/currencyService'
 import { expenseService } from '../../services/expenseService'
+import { logService } from '../../services/logService'
 import type { CreateExpenseErrors, CreateExpenseInput, PastCategoryChoice } from '../../services/expenseService/types.ts'
 import type { GroupDetails } from '../../services/groupService/types.ts'
 import { moneyService } from '../../services/moneyService'
@@ -18,6 +19,7 @@ import { NOTES_COUNTER_FROM } from './constants.ts'
 import { CurrencyField } from '../CurrencyField'
 import { DateField } from '../DateField'
 import { ReceiptsField } from '../ReceiptsField'
+import { saveFailureFields } from '../ReceiptsField/utils.ts'
 import { MerchantField } from './MerchantField'
 import { PaymentMethodField } from './PaymentMethodField'
 import { SplitField } from './SplitField'
@@ -30,6 +32,8 @@ import { dialogLayer } from '../DialogLayer'
 import { useConfirm } from '../../hooks/useConfirm'
 
 const { Text, Title } = Typography
+
+const log = logService.scope('expense')
 
 /** What happened to the expense when the form was saved. */
 export type SaveOutcome =
@@ -155,10 +159,12 @@ export function ExpenseForm({
     setSubmitting(true)
     const photos = photoService.open(datasetId)
     let added: ReceiptInput[] = []
+    let step: 'photos' | 'save' = 'photos'
     try {
       // The new photos are kept first, so the expense never points at a photo
       // that is not there; they are removed again if the expense is not saved.
       added = await photoService.storeReceipts(photos, values.receipts)
+      step = 'save'
       const outcome = await onSave(
         {
           description: values.description,
@@ -190,7 +196,12 @@ export function ExpenseForm({
 
       if (outcome.message) message.success(outcome.message)
       leave(outcome.to)
-    } catch {
+    } catch (error) {
+      log.error('Saving the expense form failed', {
+        groupId: group.id,
+        ...saveFailureFields(step, values.receipts),
+        ...logService.errorFields(error),
+      })
       await photoService
         .removeReceipts(photos, added.map((receipt) => receipt.id))
         .catch(() => undefined)

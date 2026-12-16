@@ -2,10 +2,12 @@
 import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { captureLogs } from '../../../testing/logs.ts'
 import { renderPage } from '../../../testing/render.tsx'
 import { LoadError } from '../index.tsx'
 
 afterEach(cleanup)
+const logs = captureLogs()
 
 function renderError(props: Partial<Parameters<typeof LoadError>[0]> = {}) {
   const onRetry = vi.fn()
@@ -17,6 +19,16 @@ function renderError(props: Partial<Parameters<typeof LoadError>[0]> = {}) {
 }
 
 describe('LoadError', () => {
+  it('writes the failure to the log', () => {
+    renderError({ error: new Error('database is closed') })
+
+    expect(logs.lines.filter((line) => line.message === 'Page could not be loaded')[0]).toMatchObject({
+      level: 'error',
+      scope: 'app',
+      fields: { reason: 'database is closed' },
+    })
+  })
+
   it('says what could not be loaded and that nothing was lost', () => {
     renderError()
 

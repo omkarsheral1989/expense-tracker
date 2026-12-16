@@ -4,6 +4,7 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ROUTES } from '../../../routes.ts'
+import { DriveError } from '../../../services/driveService'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useSyncStore } from '../../../stores/useSyncStore'
 import { setUpTestDatabase } from '../../../testing/database.ts'
@@ -240,5 +241,32 @@ describe('sync problems are logged', () => {
     await userEvent.click(syncButton())
     await waitFor(async () => expect(await progress()).toBe('BackupBacked up'))
     expect(messages('sync').filter((message) => message === 'Full sync started')).toHaveLength(1)
+  })
+})
+
+describe('a failed step says where it failed', () => {
+  const failed = () => logs.lines.find((line) => line.message === 'Step failed')?.fields
+
+  async function syncWith(method: 'findAll' | 'sharedWith') {
+    const group = await createTestGroup(testDb.db, profile, { name: 'Just me', type: 'trip', defaultCurrency: 'GBP' })
+    if (!group.ok) throw new Error('group not created')
+    vi.spyOn(fake.drive!.client, method).mockRejectedValue(new DriveError(403, 'Refused'))
+    stubGoogle()
+    renderHeader()
+    await userEvent.click(syncButton())
+    await waitFor(() => expect(messages('sync')).toContain('Full sync ended'))
+    return group.groupId
+  }
+
+  it('names the group and that it was getting changes', async () => {
+    const groupId = await syncWith('findAll')
+
+    expect(failed()).toMatchObject({ groupId, during: 'receiving', status: 403, reason: expect.stringContaining('Refused') })
+  })
+
+  it('says when it was sending them', async () => {
+    const groupId = await syncWith('sharedWith')
+
+    expect(failed()).toMatchObject({ groupId, during: 'sending' })
   })
 })

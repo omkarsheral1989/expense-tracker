@@ -1,7 +1,11 @@
 import { Button, Flex, Result, Typography } from 'antd'
+import { useEffect } from 'react'
 import { useAppNavigate } from '../../hooks/useAppNavigate'
+import { logService } from '../../services/logService'
 import { belowStatusBar, HEADER_TOP_PADDING } from '../../theme/safeArea.ts'
 import { BackButton } from '../BackButton'
+
+const log = logService.scope('app')
 
 type Props = {
   /** What could not be loaded, such as "Couldn't load this group". */
@@ -22,6 +26,9 @@ type Props = {
  */
 export function LoadError({ title, onRetry, error, backTo }: Props) {
   const navigate = useAppNavigate()
+  useEffect(() => {
+    log.error('Page could not be loaded', logService.errorFields(error))
+  }, [error])
 
   return (
     <>

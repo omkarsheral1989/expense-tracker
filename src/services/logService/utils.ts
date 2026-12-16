@@ -1,5 +1,7 @@
 import {
   EMAIL_PATTERN,
+  ERROR_TEXT_FIELDS,
+  MAX_ERROR_TEXT_LENGTH,
   MAX_FIELD_LENGTH,
   PERSONAL_TEXT_FIELD_PATTERN,
   SECRET_FIELD_PATTERN,
@@ -8,9 +10,9 @@ import {
 import type { LogEntry, LogFields } from './types.ts'
 
 /** Cuts text to the longest a field may be and hides emails and tokens inside it. */
-export function cleanText(text: string): string {
+export function cleanText(text: string, maxLength: number = MAX_FIELD_LENGTH): string {
   const hidden = text.replace(EMAIL_PATTERN, '[email]').replace(TOKEN_PATTERN, '[token]')
-  return hidden.length > MAX_FIELD_LENGTH ? `${hidden.slice(0, MAX_FIELD_LENGTH)}…` : hidden
+  return hidden.length > maxLength ? `${hidden.slice(0, maxLength)}…` : hidden
 }
 
 /**
@@ -28,7 +30,7 @@ export function cleanFields(fields: LogFields | undefined): LogEntry['fields'] {
     if (value === null || typeof value === 'number' || typeof value === 'boolean') {
       clean[key] = value
     } else if (typeof value === 'string') {
-      clean[key] = cleanText(value)
+      clean[key] = cleanText(value, ERROR_TEXT_FIELDS.includes(key) ? MAX_ERROR_TEXT_LENGTH : MAX_FIELD_LENGTH)
     } else if (Array.isArray(value)) {
       clean[key] = `array(${value.length})`
     } else {
@@ -38,14 +40,24 @@ export function cleanFields(fields: LogFields | undefined): LogEntry['fields'] {
   return clean
 }
 
-/** The fields that describe a failure: its kind, message and (Drive) status. */
+// A failed database query's message ends with the values it was run with, which may be anything the user typed.
+function withoutQueryValues(message: string): string {
+  return message.replace(/\nparams:[\s\S]*$/, '')
+}
+
+/**
+ * The fields that describe a failure: its kind, message and (Drive) status. A Drive failure also gives Google's reason
+ * codes, a wrapped one the message of its cause (what the database itself said).
+ */
 export function errorFields(error: unknown): LogFields {
   if (error instanceof Error) {
-    const status = (error as { status?: unknown }).status
+    const { status, codes, cause } = error as { status?: unknown; codes?: unknown; cause?: unknown }
     return {
       error: error.name,
-      reason: error.message,
+      reason: withoutQueryValues(error.message),
       ...(typeof status === 'number' ? { status } : {}),
+      ...(Array.isArray(codes) && codes.length ? { codes: codes.join(',') } : {}),
+      ...(cause instanceof Error ? { cause: `${cause.name}: ${withoutQueryValues(cause.message)}` } : {}),
     }
   }
   return { error: typeof error, reason: String(error) }

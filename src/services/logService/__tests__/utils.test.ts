@@ -128,3 +128,33 @@ describe('outcomeFields', () => {
     expect(outcomeFields({ ok: false, errors: { a: 'x', b: 'y' } })).toEqual({ ok: false, fieldErrors: 2 })
   })
 })
+
+describe('what a failure says', () => {
+  it('leaves out the values a failed query ran with, and keeps what the database said', () => {
+    const cause = new Error('duplicate key value')
+    const error = new Error('Failed query: insert into "expenses"\nparams: Dinner with Priya,1200', { cause })
+
+    expect(errorFields(error)).toEqual({
+      error: 'Error',
+      reason: 'Failed query: insert into "expenses"',
+      cause: 'Error: duplicate key value',
+    })
+  })
+
+  it('gives Drive\'s reason codes', () => {
+    const error = Object.assign(new Error('Refused'), { status: 403, codes: ['rateLimitExceeded', 'forbidden'] })
+
+    expect(errorFields(error)).toMatchObject({ status: 403, codes: 'rateLimitExceeded,forbidden' })
+  })
+
+  it('keeps a long reason and cause, but cuts other long text', () => {
+    const long = 'x'.repeat(600)
+
+    expect(cleanFields({ reason: long, cause: long, other: long })).toEqual({
+      reason: long,
+      cause: long,
+      other: `${'x'.repeat(200)}…`,
+    })
+    expect(cleanFields({ reason: 'x'.repeat(1200) }).reason).toBe(`${'x'.repeat(1000)}…`)
+  })
+})

@@ -1,6 +1,7 @@
 import { Flex, Typography } from 'antd'
 import { AppInfo } from '../../components/AppInfo'
 import { BackButton } from '../../components/BackButton'
+import { DownloadLogsButton } from '../../components/DownloadLogsButton'
 import { useAppNavigate } from '../../hooks/useAppNavigate'
 import { ROUTES } from '../../routes.ts'
 import { HEADER_TOP_PADDING, belowStatusBar } from '../../theme/safeArea.ts'
@@ -38,7 +39,9 @@ export function AboutPage() {
           About
         </Title>
       </Flex>
-      <AppInfo version={APP_VERSION} />
+      <AppInfo version={APP_VERSION}>
+        <DownloadLogsButton />
+      </AppInfo>
     </div>
   )
 }

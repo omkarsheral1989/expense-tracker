@@ -11,8 +11,11 @@ import { ThemeProvider } from './components/ThemeProvider'
 import { cleanUpAfterReload } from './hooks/useCloseOnBack/overlays.ts'
 import { installSlideOnBrowserBack } from './hooks/useSlideOnBrowserBack'
 import { restoreRedirectedUrl } from './pwa/redirect.ts'
+import { logFileService } from './services/logFileService'
 import { logService } from './services/logService'
 
+// First, so that the file the user can download holds every line.
+logFileService.start()
 const log = logService.scope('app')
 logService.watchGlobalErrors(window)
 log.info('App started', {

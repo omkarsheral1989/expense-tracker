@@ -13,3 +13,16 @@ export function pastedPictures(event: ClipboardEvent): File[] {
   if (inField && data.getData('text/plain') !== '') return []
   return pictures
 }
+
+/**
+ * What the log says about a save that failed (ADR-048): whether keeping the photos or saving failed, how many photos were
+ * chosen, their size and types. Never their names.
+ */
+export function saveFailureFields(step: 'photos' | 'save', files: readonly File[]) {
+  return {
+    step,
+    pictures: files.length,
+    bytes: files.reduce((total, file) => total + file.size, 0),
+    types: [...new Set(files.map((file) => file.type))].join(','),
+  }
+}

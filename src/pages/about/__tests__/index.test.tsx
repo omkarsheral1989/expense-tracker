@@ -21,6 +21,12 @@ describe('AboutPage', () => {
   beforeEach(() => useAuthStore.setState({ profile: me, guest: false, token: null }))
   afterEach(cleanup)
 
+  it('has a button to download the logs', () => {
+    renderAbout()
+
+    expect(screen.getByRole('button', { name: /Download logs$/ })).toBeInTheDocument()
+  })
+
   it('has the tab title and a quiet About heading beside a Back button', () => {
     renderAbout()
 

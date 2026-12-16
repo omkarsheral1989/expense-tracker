@@ -10,6 +10,10 @@ export const LOG_PREFIX = 'ownledger'
 /** Longest text a log field may carry; longer text is cut. */
 export const MAX_FIELD_LENGTH = 200
 
+/** Fields that say what went wrong, which may be longer: Drive's and the database's messages get cut off at 200. */
+export const ERROR_TEXT_FIELDS = ['reason', 'cause']
+export const MAX_ERROR_TEXT_LENGTH = 1000
+
 /**
  * Field names whose text may be personal (names, emails, free text, addresses,
  * pictures). Their text is never logged; a count or a flag under the same name

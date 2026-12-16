@@ -14,6 +14,8 @@ const consoleOutput: Output = ({ level, scope, message, fields }) => {
 }
 
 let output: Output = consoleOutput
+// Keeps every line, debug ones too, for the log file the user can download (`logFileService`).
+let recorder: Output | null = null
 
 // A page has these; the service worker has `location` but no storage.
 const browser = globalThis as {
@@ -37,8 +39,10 @@ function debugEnabled(): boolean {
 }
 
 function write(level: LogLevel, scope: string, message: string, fields?: LogFields) {
+  const entry = { level, scope, message, fields: cleanFields(fields) }
+  recorder?.(entry)
   if (level === 'debug' && !debugEnabled()) return
-  output({ level, scope, message, fields: cleanFields(fields) })
+  output(entry)
 }
 
 /**
@@ -95,6 +99,11 @@ export const logService = {
    */
   setOutput(next: Output | null) {
     output = next ?? consoleOutput
+  },
+
+  /** Also hands every line, debug ones whatever the flag, to `next` (the device's log file); `null` stops that. */
+  setRecorder(next: Output | null) {
+    recorder = next
   },
 
   /**

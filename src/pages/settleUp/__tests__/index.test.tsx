@@ -12,6 +12,7 @@ import { photoService } from '../../../services/photoService'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { setUpTestDatabase } from '../../../testing/database.ts'
 import { addTestExpense, personIdOf } from '../../../testing/expenses.ts'
+import { captureLogs } from '../../../testing/logs.ts'
 import { createTestGroup, ensurePersonId, type TestGroupInput } from '../../../testing/groups.ts'
 import { personIdForEmail } from '../../../testing/ids.ts'
 import { renderPage } from '../../../testing/render.tsx'
@@ -28,6 +29,7 @@ vi.mock('../../../db/client.ts', async (importOriginal) => {
 
 const me = { id: '1', email: 'omkar@gmail.com', name: 'Omkar Sheral' }
 const testDb = setUpTestDatabase()
+const logs = captureLogs()
 
 async function createGroup(input: Partial<TestGroupInput> = {}) {
   const result = await createTestGroup(testDb.db, me, {
@@ -425,6 +427,27 @@ describe('SettleUpPage', () => {
         await waitFor(() => expect(removeReceipts).toHaveBeenCalledTimes(1))
         const [, ids] = removeReceipts.mock.calls[0]
         expect(await photoService.open(me.id).getPhoto(ids[0])).toBeNull()
+        const line = logs.lines.find((entry) => entry.message === 'Saving the payment form failed')
+        expect(line).toMatchObject({ level: 'error', scope: 'expense' })
+        expect(line?.fields).toMatchObject({ groupId: id, step: 'save', pictures: 1, types: 'image/jpeg', reason: 'database is closed' })
+      })
+
+      it('logs a photo that cannot be read, with no file name', async () => {
+        const id = await createGroup()
+        renderSettleUp(id)
+        await screen.findByRole('heading', { name: 'Settle up' })
+        await pick(recipientSelect(), 'Priya Shah')
+        await user.type(amountInput(), '5')
+        const unreadable = photo('holiday.jpg')
+        unreadable.arrayBuffer = () => Promise.reject(Object.assign(new Error('could not be read'), { name: 'NotReadableError' }))
+        await user.upload(chooser(), unreadable)
+
+        await user.click(saveButton())
+
+        await screen.findByText("Couldn't record the payment. Please try again.")
+        const line = logs.lines.find((entry) => entry.message === 'Saving the payment form failed')
+        expect(line?.fields).toMatchObject({ step: 'photos', error: 'NotReadableError' })
+        expect(JSON.stringify(logs.lines)).not.toContain('holiday')
       })
     })
   })

@@ -97,10 +97,10 @@ export function useSync() {
     return error instanceof Error ? error.message : String(error)
   }
 
-  /** What a failed step says: one of the failures that stop a run, or the given failure. */
-  function failure(error: unknown, otherwise: string) {
+  /** What a failed step says: one of the failures that stop a run, or the given failure. `where` says which step it was. */
+  function failure(error: unknown, otherwise: string, where: Record<string, string>) {
     const stopping = stoppingProblem(error)
-    log.error(stopping ? 'Run stopped' : 'Step failed', { problem: stopping ?? 'step', ...logService.errorFields(error) })
+    log.error(stopping ? 'Run stopped' : 'Step failed', { problem: stopping ?? 'step', ...where, ...logService.errorFields(error) })
     switch (stopping) {
       case 'expired':
         forgetDriveToken()
@@ -143,7 +143,7 @@ export function useSync() {
       updateStep(BACKUP_STEP, { detail: BACKUP_DETAILS.waiting })
       return { userId: me, merged: true, problems }
     } catch (error) {
-      updateStep(BACKUP_STEP, { status: 'error', detail: failure(error, BACKUP_FAILED_MESSAGE) })
+      updateStep(BACKUP_STEP, { status: 'error', detail: failure(error, BACKUP_FAILED_MESSAGE, { during: 'merging the backup' }) })
       stopIfNeeded(error)
       return { userId, merged: false, problems: [] }
     }
@@ -163,7 +163,7 @@ export function useSync() {
       if (all.length) updateStep(BACKUP_STEP, { status: 'error', detail: all.join(' ') })
       else updateStep(BACKUP_STEP, { status: 'done', detail: BACKUP_DETAILS.done })
     } catch (error) {
-      updateStep(BACKUP_STEP, { status: 'error', detail: failure(error, BACKUP_FAILED_MESSAGE) })
+      updateStep(BACKUP_STEP, { status: 'error', detail: failure(error, BACKUP_FAILED_MESSAGE, { during: 'writing the backup' }) })
       stopIfNeeded(error)
     }
   }
@@ -176,10 +176,13 @@ export function useSync() {
   async function syncGroupLine(db: Database, drive: DriveClient, userId: string, groupId: string, label: string) {
     const key = `group:${groupId}`
     addStep({ key, label, status: 'running', detail: GROUP_STEP_DETAILS.receiving })
+    // What the line was doing, for the log when it fails.
+    let during: string = 'receiving'
     try {
-      const result = await syncService.syncGroup(db, drive, userId, groupId, (step) =>
-        updateStep(key, { detail: GROUP_STEP_DETAILS[step] }),
-      )
+      const result = await syncService.syncGroup(db, drive, userId, groupId, (step) => {
+        during = step
+        updateStep(key, { detail: GROUP_STEP_DETAILS[step] })
+      })
       log.info('Group data synced', {
         groupId,
         status: result.status,
@@ -191,6 +194,7 @@ export function useSync() {
       }
       const me = followRename(userId, result.renamed)
       newEvents.current += result.newEvents
+      during = 'photos'
       const photos = await syncService.syncGroupPhotos(db, drive, me, groupId, photoService.open(user!.datasetId), (direction, { current, total }) =>
         updateStep(key, { detail: `${GROUP_PHOTO_DETAILS[direction]} ${current} of ${total}` }),
       )
@@ -211,7 +215,7 @@ export function useSync() {
       }
       return me
     } catch (error) {
-      updateStep(key, { status: 'error', detail: failure(error, `${GROUP_FAILED_MESSAGE} ${reasonOf(error)}`) })
+      updateStep(key, { status: 'error', detail: failure(error, `${GROUP_FAILED_MESSAGE} ${reasonOf(error)}`, { groupId, during }) })
       stopIfNeeded(error)
       return userId
     }
@@ -233,7 +237,7 @@ export function useSync() {
         key: SHARED_STEP,
         label: 'Groups shared with you',
         status: 'error',
-        detail: failure(error, `${SHARED_FAILED_MESSAGE} ${reasonOf(error)}`),
+        detail: failure(error, `${SHARED_FAILED_MESSAGE} ${reasonOf(error)}`, { during: 'looking for shared groups' }),
       })
       stopIfNeeded(error)
       return { found: [], userId }

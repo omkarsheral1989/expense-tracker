@@ -1,4 +1,5 @@
 import { stoppingProblem } from '../driveService'
+import { logService } from '../logService'
 import { PHOTO_ID_PROPERTY } from '../driveService/constants.ts'
 import type { DriveClient, DriveItemKind } from '../driveService/types.ts'
 import { photoService } from '../photoService'
@@ -6,6 +7,8 @@ import type { PhotoStore } from '../photoService/types.ts'
 import { PHOTO_TRANSFERS_AT_ONCE } from './constants.ts'
 import type { PhotoProgress, PhotosResult } from './types.ts'
 import { isOutOfSpace, photoFileName, runPool } from './utils.ts'
+
+const log = logService.scope('sync')
 
 /** A photo as the data describes it. */
 export type PhotoRow = { id: string; mimeType: string }
@@ -67,6 +70,7 @@ export async function uploadPhotos(
     } catch (error) {
       // Access running out, a dropped connection or a full Drive would fail every photo the same way.
       if (stoppingProblem(error)) throw error
+      log.warn('Photo upload failed', { photoId: photo.id, type: photo.mimeType, ...logService.errorFields(error) })
       failures++
     }
     reportProgress(onProgress, ++done, toUpload.length)
@@ -107,6 +111,7 @@ export async function downloadPhotos(
         await store.savePhoto(photo.id, picture, await photoService.makeThumbnail(picture))
       } catch (error) {
         if (stoppingProblem(error)) throw error
+        log.warn('Photo download failed', { photoId: photo.id, type: photo.mimeType, ...logService.errorFields(error) })
         if (isOutOfSpace(error)) throw new OutOfSpace()
         failures++
       }

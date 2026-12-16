@@ -13,6 +13,7 @@ import {
   people,
   syncStatus,
 } from '../../db/schema.ts'
+import { logService } from '../logService'
 import { BACKUP_APP, BACKUP_FORMAT, BACKUP_KIND, GROUP_FILE_KIND } from './constants.ts'
 import { mergeBackupRows } from './merge.ts'
 import { backupFileSchema, groupFileSchema } from './schemas.ts'
@@ -20,6 +21,13 @@ import type { BackupFile, GroupFile, ImportResult } from './types.ts'
 import { idsIn, rowsOfGroup } from './utils.ts'
 
 const BACKUP_SCOPE = 'backup'
+
+const log = logService.scope('sync')
+
+/** Which parts of a file did not pass the check, as paths and kinds of problem, never their values. */
+function problemsOf(error: { issues: { path: PropertyKey[]; code: string }[] }) {
+  return error.issues.slice(0, 5).map((issue) => `${issue.path.join('.')} ${issue.code}`).join('; ')
+}
 
 /**
  * The device's data as a backup file and back (ADR-044): every synced row of
@@ -54,9 +62,11 @@ export const backupService = {
   parse(text: string): BackupFile | null {
     try {
       const parsed = backupFileSchema.safeParse(JSON.parse(text))
+      if (!parsed.success) log.warn('Backup file not valid', { reason: problemsOf(parsed.error), size: text.length })
       return parsed.success ? parsed.data : null
     } catch {
-      return null // not JSON
+      log.warn('Backup file not valid', { reason: 'not JSON', size: text.length })
+      return null
     }
   },
 
@@ -113,9 +123,12 @@ export const backupService = {
   parseGroupFile(text: string, groupId: string): GroupFile | null {
     try {
       const parsed = groupFileSchema.safeParse(JSON.parse(text))
+      if (!parsed.success) log.warn('Member file not valid', { groupId, reason: problemsOf(parsed.error), size: text.length })
+      else if (parsed.data.groupId !== groupId) log.warn('Member file is of another group', { groupId, fileGroupId: parsed.data.groupId })
       return parsed.success && parsed.data.groupId === groupId ? parsed.data : null
     } catch {
-      return null // not JSON
+      log.warn('Member file not valid', { groupId, reason: 'not JSON', size: text.length })
+      return null
     }
   },
 

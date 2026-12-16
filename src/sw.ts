@@ -2,6 +2,7 @@
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { addWorkerHandlers } from './pwa/workerHandlers.ts'
+import { logFileService } from './services/logFileService'
 import { logService } from './services/logService'
 
 declare const self: ServiceWorkerGlobalScope
@@ -9,6 +10,7 @@ declare const self: ServiceWorkerGlobalScope
 // The files of the build, listed by vite-plugin-pwa (ADR-022). The plugin
 // replaces this one expression, so it must appear once in this file.
 const precached = self.__WB_MANIFEST
+logFileService.start()
 precacheAndRoute(precached)
 cleanupOutdatedCaches()
 logService.scope('sw').info('Precaching', { files: precached.length })

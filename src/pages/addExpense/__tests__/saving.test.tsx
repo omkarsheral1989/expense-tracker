@@ -9,6 +9,7 @@ import { expensePhotos, expenseShares, expenses, people } from '../../../db/sche
 import { ROUTES } from '../../../routes.ts'
 import { addTestExpense } from '../../../testing/expenses.ts'
 import { photoService } from '../../../services/photoService'
+import { captureLogs } from '../../../testing/logs.ts'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { setUpAddExpenseTests, me, named, descriptionInput, amountInput, notesInput, saveButton, fieldOf } from './helpers.tsx'
 
@@ -22,6 +23,7 @@ vi.mock('../../../db/client.ts', async (importOriginal) => {
 })
 
 const { testDb, createGroup, renderForm } = setUpAddExpenseTests()
+const logs = captureLogs()
 
 describe('AddExpensePage', () => {
   let user: ReturnType<typeof userEvent.setup>
@@ -181,6 +183,48 @@ describe('AddExpensePage', () => {
       expect(await photoService.open(me.id).getPhoto(ids[0])).toBeNull()
       // The chosen photos stay on the form, to try again.
       expect(previews()).toEqual(['Receipt photo 1'])
+    })
+
+    it('logs a photo that cannot be read, with no file name', async () => {
+      const id = await createGroup()
+      renderForm(id)
+      await user.type(await screen.findByRole('textbox', { name: 'Description' }), 'Dinner')
+      await user.type(amountInput(), '12')
+      // What Android does when the picture changed after it was picked.
+      const unreadable = photo('holiday.jpg')
+      unreadable.arrayBuffer = () => Promise.reject(Object.assign(new Error('could not be read'), { name: 'NotReadableError' }))
+      await user.upload(chooser(), unreadable)
+
+      await user.click(saveButton())
+
+      await screen.findByText("Couldn't add the expense. Please try again.")
+      const line = logs.lines.find((entry) => entry.message === 'Saving the expense form failed')
+      expect(line).toMatchObject({ level: 'error', scope: 'expense' })
+      expect(line?.fields).toEqual({
+        groupId: id,
+        step: 'photos',
+        pictures: 1,
+        bytes: unreadable.size,
+        types: 'image/jpeg',
+        error: 'NotReadableError',
+        reason: 'could not be read',
+      })
+      expect(JSON.stringify(logs.lines)).not.toContain('holiday')
+    })
+
+    it('logs that saving failed, after the photos were kept', async () => {
+      const id = await createGroup()
+      renderForm(id)
+      await user.type(await screen.findByRole('textbox', { name: 'Description' }), 'Dinner')
+      await user.type(amountInput(), '12')
+      await user.upload(chooser(), [photo('a.jpg'), photo('b.png', 'image/png')])
+      vi.mocked(getDb).mockRejectedValueOnce(new Error('database is closed'))
+
+      await user.click(saveButton())
+
+      await screen.findByText("Couldn't add the expense. Please try again.")
+      const line = logs.lines.find((entry) => entry.message === 'Saving the expense form failed')
+      expect(line?.fields).toMatchObject({ step: 'save', pictures: 2, types: 'image/jpeg,image/png', reason: 'database is closed' })
     })
 
     it('counts chosen photos as input when leaving', async () => {
