@@ -18,7 +18,7 @@ import { BACKUP_APP, BACKUP_FORMAT, BACKUP_KIND, GROUP_FILE_KIND } from './const
 import { mergeBackupRows } from './merge.ts'
 import { backupFileSchema, groupFileSchema } from './schemas.ts'
 import type { BackupFile, GroupFile, ImportResult } from './types.ts'
-import { idsIn, rowsOfGroup } from './utils.ts'
+import { idsIn, rowsOfGroup, withKnownChangers } from './utils.ts'
 
 const BACKUP_SCOPE = 'backup'
 
@@ -98,7 +98,9 @@ export const backupService = {
         expenseEvents: await tx.select().from(expenseEvents).where(eq(expenseEvents.groupId, groupId)),
       }
       const named = [...idsIn(rows)]
-      const namedPeople = named.length ? await tx.select().from(people).where(inArray(people.id, named)) : []
+      const found = named.length ? await tx.select().from(people).where(inArray(people.id, named)) : []
+      // Whoever last changed one of them is not added for that alone: their name and email are not the group's business.
+      const namedPeople = withKnownChangers(found, new Set(found.map((person) => person.id)))
       return {
         app: BACKUP_APP,
         kind: GROUP_FILE_KIND,

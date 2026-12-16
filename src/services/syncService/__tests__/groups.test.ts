@@ -584,3 +584,81 @@ describe('a group the user deleted on this device (ADR-069)', () => {
     expect(await descriptions(a, omkar, groupId)).toEqual(['Coffee'])
   })
 })
+
+describe('a person last changed by someone the group does not name', () => {
+  /** A group of one, on both devices; then the first device has a newer version of the user, changed by an outsider. */
+  async function changedByAnOutsider() {
+    const me = await self(a, 'omkar@gmail.com', 'Omkar')
+    await self(b, 'omkar@gmail.com', 'Omkar', me)
+    const created = await groupService.createGroup(a, me, { name: 'Personal', type: 'other', defaultCurrency: 'GBP', memberIds: [] })
+    if (!created.ok) throw new Error('group not created')
+    await syncService.syncGroup(a, omkarDrive(), me, created.groupId)
+    await syncService.findSharedGroups(b, omkarDrive(), 'omkar@gmail.com')
+
+    const outsider = await addPerson(a, me, 'Priya', 'priya@gmail.com')
+    await a.update(people).set({ name: 'Om', updatedBy: outsider, updatedAt: new Date(Date.now() + 1000) }).where(eq(people.id, me))
+    return { me, outsider, groupId: created.groupId }
+  }
+
+  /** The people in the only member file in Drive. */
+  async function peopleInFile() {
+    const drive = omkarDrive()
+    const [folder] = await drive.findAll('group', 'any', {})
+    const [file] = (await drive.listChildren(folder.id)).filter((each) => each.properties?.ownledger === 'member-file')
+    return (JSON.parse(await drive.download(file.id)) as { rows: { people: { id: string; updatedBy: string; email: string }[] } }).rows.people
+  }
+
+  const person = async (db: Database, id: string) => (await db.select().from(people).where(eq(people.id, id)))[0]
+
+  it('writes them as changed by themself, without the outsider', async () => {
+    const { me, outsider, groupId } = await changedByAnOutsider()
+
+    await syncService.syncGroup(a, omkarDrive(), me, groupId)
+
+    expect((await peopleInFile()).map(({ id, updatedBy }) => ({ id, updatedBy }))).toEqual([{ id: me, updatedBy: me }])
+    // The device that wrote the file keeps what it had.
+    expect((await person(a, me)).updatedBy).toBe(outsider)
+  })
+
+  it('is read by a device that does not have the outsider', async () => {
+    const { me, groupId } = await changedByAnOutsider()
+    await syncService.syncGroup(a, omkarDrive(), me, groupId)
+
+    await expect(syncService.syncGroup(b, omkarDrive(), me, groupId)).resolves.toMatchObject({ status: 'synced' })
+
+    expect(await person(b, me)).toMatchObject({ name: 'Om', updatedBy: me })
+  })
+
+  it('reads a file written before this, which names the outsider it does not hold', async () => {
+    const { me, outsider, groupId } = await changedByAnOutsider()
+    await syncService.syncGroup(a, omkarDrive(), me, groupId)
+    const drive = omkarDrive()
+    const [folder] = await drive.findAll('group', 'any', {})
+    const [file] = (await drive.listChildren(folder.id)).filter((each) => each.properties?.ownledger === 'member-file')
+    const content = JSON.parse(await drive.download(file.id)) as { rows: { people: { updatedBy: string }[] } }
+    content.rows.people[0].updatedBy = outsider
+    await drive.updateJson(file.id, content)
+
+    await expect(syncService.syncGroup(b, omkarDrive(), me, groupId)).resolves.toMatchObject({ status: 'synced' })
+
+    expect(await person(b, me)).toMatchObject({ name: 'Om', updatedBy: me })
+    // The file is then written again, and names nobody it does not hold.
+    expect((await peopleInFile())[0].updatedBy).toBe(me)
+  })
+
+  it('keeps the outsider as the changer on a device that has them', async () => {
+    const { me, outsider, groupId } = await changedByAnOutsider()
+    await b.insert(people).values({ id: outsider, email: 'priya@gmail.com', name: 'Priya', updatedBy: outsider })
+    await syncService.syncGroup(a, omkarDrive(), me, groupId)
+    const drive = omkarDrive()
+    const [folder] = await drive.findAll('group', 'any', {})
+    const [file] = (await drive.listChildren(folder.id)).filter((each) => each.properties?.ownledger === 'member-file')
+    const content = JSON.parse(await drive.download(file.id)) as { rows: { people: { updatedBy: string }[] } }
+    content.rows.people[0].updatedBy = outsider
+    await drive.updateJson(file.id, content)
+
+    await syncService.syncGroup(b, omkarDrive(), me, groupId)
+
+    expect((await person(b, me)).updatedBy).toBe(outsider)
+  })
+})

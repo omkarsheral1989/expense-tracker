@@ -22,6 +22,16 @@ export function renameIds(data: unknown, renamed: ReadonlyMap<string, string>): 
 }
 
 
+/**
+ * The same people, with `updatedBy` set to the person themself where it names
+ * someone whose id is not in `known`: a person row must point at a person who
+ * exists wherever the row is written. A group's file holds only the people the
+ * group names, and whoever last changed one of them may not be among them.
+ */
+export function withKnownChangers<Person extends { id: string; updatedBy: string }>(people: Person[], known: ReadonlySet<string>): Person[] {
+  return people.map((person) => (known.has(person.updatedBy) ? person : { ...person, updatedBy: person.id }))
+}
+
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
 /** Every id that occurs anywhere in `data`, lower-cased (columns, and people inside history snapshots). */

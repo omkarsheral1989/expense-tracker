@@ -18,7 +18,7 @@ import { mergePeople } from '../userService/utils.ts'
 import { INSERT_CHUNK_SIZE } from './constants.ts'
 import { backupRowsSchema } from './schemas.ts'
 import type { BackupRows, ImportResult } from './types.ts'
-import { isNewer, renameIds } from './utils.ts'
+import { isNewer, renameIds, withKnownChangers } from './utils.ts'
 
 type SyncedRow = { id: string; updatedAt: Date; updatedBy: string }
 
@@ -142,9 +142,13 @@ export async function mergeBackupRows(
 
   const peopleBefore = new Map((await tx.select().from(people)).map((person) => [person.id, person]))
 
+  // A file may name someone it does not hold, and who is not here either, as the one who last changed a person.
+  const known = new Set([...peopleBefore.keys(), ...incoming.people.map((person) => person.id)])
+  const incomingPeople = withKnownChangers(incoming.people, known)
+
   // A person can be changed by someone further down the list, so new people
   // are inserted as changed by themselves and then given who changed them.
-  const newPeople = await mergeRows(tx, people, incoming.people, undefined, (person) => ({
+  const newPeople = await mergeRows(tx, people, incomingPeople, undefined, (person) => ({
     ...person,
     updatedBy: person.id,
   }))
@@ -153,7 +157,7 @@ export async function mergeBackupRows(
     await tx.update(people).set({ updatedBy: person.updatedBy }).where(eq(people.id, person.id))
   }
 
-  await keepOwnDetails(tx, peopleBefore, incoming.people)
+  await keepOwnDetails(tx, peopleBefore, incomingPeople)
 
   await mergeRows(tx, groups, incoming.groups)
   await mergeRows(tx, groupMembers, incoming.groupMembers, (row) => `${row.groupId}:${row.personId}`)
