@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { dataChanges } from '../../../db/changes.ts'
 import { createDatabase, type Database } from '../../../db/client.ts'
-import { eventArrivals, expenseEvents, groupMembers, groups, people, syncStatus } from '../../../db/schema.ts'
+import { eventArrivals, expenseEvents, groupMembers, groups, people } from '../../../db/schema.ts'
 import { addTestExpense, addTestSettlement, expenseInput, personIdOf } from '../../../testing/expenses.ts'
 import { createTestGroup } from '../../../testing/groups.ts'
 import { captureLogs, messagesOf } from '../../../testing/logs.ts'
@@ -226,91 +226,170 @@ describe('events by other members arriving', () => {
     expect(await a.select().from(eventArrivals)).toEqual([])
   })
 
-  it('lists the arrival time with the event', async () => {
+  it('says another member’s event is unread once it has arrived', async () => {
     const { groupId, omkarId, priyaId } = await omkarsGroup()
     await addTestExpense(a, omkar.email, groupId)
     await carryToB(groupId, omkarId)
 
     const [item] = (await activityService.listActivity(b, priyaId)).items
 
-    expect(item.arrivedAt).toBeInstanceOf(Date)
+    expect(item.unread).toBe(true)
     expect(item.by.isYou).toBe(false)
   })
-})
 
-describe('unreadState and markSeen', () => {
-  it('has nothing unread with no events', async () => {
-    expect(await activityService.unreadState(a, crypto.randomUUID())).toEqual({ seenAt: null, hasUnread: false })
+  it('does not say another member’s event is unread when no sync brought it, as after restoring a backup', async () => {
+    const { groupId, omkarId } = await omkarsGroup()
+    await addTestExpense(a, priya.email, groupId)
+
+    const [item] = (await activityService.listActivity(a, omkarId)).items
+
+    expect(item.by.isYou).toBe(false)
+    expect(item.unread).toBe(false)
   })
 
-  it('counts everything that arrived on a first visit, and nothing once seen', async () => {
-    const { groupId, omkarId, priyaId } = await omkarsGroup()
-    await addTestExpense(a, omkar.email, groupId)
-    await carryToB(groupId, omkarId)
-
-    expect(await activityService.unreadState(b, priyaId)).toEqual({ seenAt: null, hasUnread: true })
-
-    await activityService.markSeen(b)
-    const seen = await activityService.unreadState(b, priyaId)
-    expect(seen.hasUnread).toBe(false)
-    expect(seen.seenAt).toBeInstanceOf(Date)
-  })
-
-  it('counts only events that arrived after the last time seen', async () => {
-    const { groupId, omkarId, priyaId } = await omkarsGroup()
-    await addTestExpense(a, omkar.email, groupId, { description: 'Old' })
-    await carryToB(groupId, omkarId)
-    await activityService.markSeen(b)
-    await pause()
-    await addTestExpense(a, omkar.email, groupId, { description: 'New' })
-    await carryToB(groupId, omkarId)
-
-    expect((await activityService.unreadState(b, priyaId)).hasUnread).toBe(true)
-    await activityService.markSeen(b)
-    expect((await activityService.unreadState(b, priyaId)).hasUnread).toBe(false)
-  })
-
-  it('never counts the user’s own events, even ones that arrived from another device', async () => {
+  it('never says the user’s own event is unread, arrived or not', async () => {
     const { groupId, omkarId } = await omkarsGroup()
     await addTestExpense(a, omkar.email, groupId)
     await carryToB(groupId, omkarId)
 
-    // On Omkar's own second device the same events are his own.
+    expect((await activityService.listActivity(a, omkarId)).items[0].unread).toBe(false)
+    // On Omkar's second device the event arrived, and is still his own.
+    expect((await activityService.listActivity(b, omkarId)).items[0].unread).toBe(false)
+  })
+})
+
+/** On device B, Priya's: `descriptions` added by Omkar and brought in by a sync, oldest first. */
+async function arrivedFromOmkar(...descriptions: string[]) {
+  const group = await omkarsGroup()
+  for (const description of descriptions) {
+    await addTestExpense(a, omkar.email, group.groupId, { description })
+    await pause()
+  }
+  await carryToB(group.groupId, group.omkarId)
+  const { items } = await activityService.listActivity(b, group.priyaId)
+  return { ...group, ids: items.map((item) => item.id).reverse() }
+}
+
+/** Which events B still has unread, by description, newest first. */
+async function unreadOn(priyaId: string) {
+  const { items } = await activityService.listActivity(b, priyaId)
+  return items.filter((item) => item.unread).map((item) => item.description)
+}
+
+const readTimes = async () => (await b.select().from(eventArrivals)).map((row) => row.readAt)
+
+describe('unreadState', () => {
+  it('has nothing unread with no events', async () => {
+    expect(await activityService.unreadState(a, crypto.randomUUID())).toEqual({ hasUnread: false })
+  })
+
+  it('has something unread while any arrived event is, and nothing once all are read', async () => {
+    const { priyaId, ids } = await arrivedFromOmkar('One', 'Two')
+
+    await activityService.markRead(b, ids[0])
+    expect(await activityService.unreadState(b, priyaId)).toEqual({ hasUnread: true })
+
+    await activityService.markRead(b, ids[1])
+    expect(await activityService.unreadState(b, priyaId)).toEqual({ hasUnread: false })
+  })
+
+  it('never counts the user’s own events, even ones that arrived from another device', async () => {
+    const { omkarId } = await arrivedFromOmkar('One')
+
     expect((await activityService.unreadState(b, omkarId)).hasUnread).toBe(false)
   })
 
   it('does not count events of groups the user is not in', async () => {
-    const { groupId, omkarId, priyaId } = await omkarsGroup()
-    await addTestExpense(a, omkar.email, groupId)
-    await carryToB(groupId, omkarId)
+    const { priyaId } = await arrivedFromOmkar('One')
     await b.update(groupMembers).set({ deletedAt: new Date() }).where(eq(groupMembers.personId, priyaId))
 
     expect((await activityService.unreadState(b, priyaId)).hasUnread).toBe(false)
   })
+})
 
-  it('keeps the time in sync_status under its own scope, replacing it each time', async () => {
-    await activityService.markSeen(a)
-    await pause()
-    await activityService.markSeen(a)
+describe('markRead', () => {
+  it('reads that one event and leaves the others unread', async () => {
+    const { priyaId, ids } = await arrivedFromOmkar('One', 'Two', 'Three')
 
-    const rows = await a.select().from(syncStatus).where(eq(syncStatus.scope, 'activity-seen'))
-    expect(rows).toHaveLength(1)
+    expect(await activityService.markRead(b, ids[1])).toBe(true)
+
+    expect(await unreadOn(priyaId)).toEqual(['Three', 'One'])
   })
 
-  it('does not announce a change: the page the user just left must stay remembered', async () => {
+  it('says there was nothing to mark for an event already read, keeping the time it was read', async () => {
+    const { ids } = await arrivedFromOmkar('One')
+    await activityService.markRead(b, ids[0])
+    const [first] = await readTimes()
+    await pause()
+
+    expect(await activityService.markRead(b, ids[0])).toBe(false)
+    expect(await readTimes()).toEqual([first])
+  })
+
+  it('says there was nothing to mark for an event that did not arrive by a sync', async () => {
+    const { groupId, omkarId } = await omkarsGroup()
+    await addTestExpense(a, omkar.email, groupId)
+    const [item] = (await activityService.listActivity(a, omkarId)).items
+
+    expect(await activityService.markRead(a, item.id)).toBe(false)
+  })
+
+  it('stays read when the same member’s file comes again', async () => {
+    const { groupId, omkarId, priyaId, ids } = await arrivedFromOmkar('One')
+    await activityService.markRead(b, ids[0])
+
+    await carryToB(groupId, omkarId)
+
+    expect(await unreadOn(priyaId)).toEqual([])
+  })
+})
+
+describe('markAllRead', () => {
+  it('reads every unread event, keeping the time of those read before', async () => {
+    const { priyaId, ids } = await arrivedFromOmkar('One', 'Two', 'Three')
+    await activityService.markRead(b, ids[0])
+    const before = (await b.select().from(eventArrivals).where(eq(eventArrivals.eventId, ids[0])))[0].readAt
+    await pause()
+
+    expect(await activityService.markAllRead(b)).toBe(true)
+
+    expect(await unreadOn(priyaId)).toEqual([])
+    expect((await activityService.unreadState(b, priyaId)).hasUnread).toBe(false)
+    expect((await b.select().from(eventArrivals).where(eq(eventArrivals.eventId, ids[0])))[0].readAt).toEqual(before)
+  })
+
+  it('says there was nothing to mark when all is read, and leaves later arrivals unread', async () => {
+    const { groupId, omkarId, priyaId } = await arrivedFromOmkar('One')
+    await activityService.markAllRead(b)
+
+    expect(await activityService.markAllRead(b)).toBe(false)
+    await addTestExpense(a, omkar.email, groupId, { description: 'Two' })
+    await carryToB(groupId, omkarId)
+
+    expect(await unreadOn(priyaId)).toEqual(['Two'])
+  })
+})
+
+describe('marking as read', () => {
+  it('announces no change: the Activity page the user left must stay remembered', async () => {
+    const { ids } = await arrivedFromOmkar('One', 'Two')
     let heard = 0
     const stop = dataChanges.subscribe(() => heard++)
-    await activityService.markSeen(a)
+
+    await activityService.markRead(b, ids[0])
+    await activityService.markAllRead(b)
     stop()
 
     expect(heard).toBe(0)
   })
-})
 
-describe('logging', () => {
-  it('logs marking seen with a count of nothing personal', async () => {
-    await activityService.markSeen(a)
+  it('logs one line each, with the event’s id', async () => {
+    const id = crypto.randomUUID()
 
-    expect(messagesOf(logs.lines)).toContain('activity: Activity marked as seen')
+    await activityService.markRead(a, id)
+    await activityService.markAllRead(a)
+
+    expect(messagesOf(logs.lines)).toEqual(expect.arrayContaining(['activity: Activity marked as read', 'activity: All activity marked as read']))
+    expect(logs.lines.find((line) => line.message === 'Activity marked as read')?.fields).toMatchObject({ eventId: id })
   })
 })

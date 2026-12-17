@@ -51,7 +51,7 @@ describe('migrations', () => {
   it('can run again without changing anything', async () => {
     await runMigrations(pg)
     const { rows } = await pg.query('select name from ownledger_migrations')
-    expect(rows).toHaveLength(16)
+    expect(rows).toHaveLength(17)
   })
 
   it('logs nothing when every migration has run, and each migration it applies', async () => {
@@ -293,6 +293,68 @@ describe('migration 0013, which adds when events reached the device', () => {
     expect(rows.map((row) => row.event_id).sort()).toEqual([...events].sort())
     for (const row of rows) expect(row.arrived_at.getTime()).toBeGreaterThanOrEqual(before - 1000)
     await old.close()
+  })
+})
+
+describe('migration 0016, which keeps what was read per event', () => {
+  const all = import.meta.glob('../migrations/*.sql', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>
+
+  /** A database as it was before the migration, with two events that arrived, on the 10th and the 20th. */
+  async function setUp(lastSeen: string | null) {
+    const old = new PGlite()
+    const names = Object.keys(all).sort()
+    const last = names.find((name) => name.endsWith('0016_event_arrivals_read_at.sql')) as string
+    await runMigrations(old, Object.fromEntries(names.filter((name) => name < last).map((name) => [name, all[name]])))
+
+    const [omkar, group, expense] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+    await old.query('insert into people (id, email, updated_by) values ($1, $2, $1)', [omkar, 'omkar@gmail.com'])
+    await old.query("insert into groups (id, name, type, default_currency, created_by, updated_by) values ($1, 'G', 'trip', 'INR', $2, $2)", [group, omkar])
+    await old.query(
+      "insert into expenses (id, group_id, description, category, amount_minor, currency, date, method, created_by, updated_by) values ($1, $2, 'Dinner', 'general', 1000, 'INR', '2026-10-08', 'equal', $3, $3)",
+      [expense, group, omkar],
+    )
+    const snapshot = { description: 'Dinner', category: 'general', amountMinor: 1000, currency: 'INR', date: '2026-10-08', notes: null, method: 'equal', shares: [], photos: [] }
+    const [seen, unseen] = [crypto.randomUUID(), crypto.randomUUID()]
+    for (const [event, arrived] of [[seen, '2026-10-10T10:00:00Z'], [unseen, '2026-10-20T10:00:00Z']]) {
+      await old.query(
+        "insert into expense_events (id, group_id, expense_id, kind, acted_by, occurred_at, snapshot, updated_by) values ($1, $2, $3, 'added', $4, $5, $6, $4)",
+        [event, group, expense, omkar, arrived, JSON.stringify(snapshot)],
+      )
+      await old.query('insert into event_arrivals (event_id, arrived_at) values ($1, $2)', [event, arrived])
+    }
+    await old.query("insert into sync_status (scope, last_synced_at) values ('backup', '2026-10-15T10:00:00Z')")
+    if (lastSeen) await old.query("insert into sync_status (scope, last_synced_at) values ('activity-seen', $1)", [lastSeen])
+
+    await runMigrations(old, all)
+
+    const { rows } = await old.query<{ event_id: string; read_at: Date | null }>('select event_id, read_at from event_arrivals')
+    const readAt = (id: string) => rows.find((row) => row.event_id === id)!.read_at
+    const { rows: scopes } = await old.query<{ scope: string }>('select scope from sync_status order by scope')
+    await old.close()
+    return { seen: readAt(seen), unseen: readAt(unseen), scopes: scopes.map((row) => row.scope) }
+  }
+
+  it('keeps what arrived before the Activity page was last left as read, and the rest unread', async () => {
+    const result = await setUp('2026-10-15T10:00:00Z')
+
+    expect(result.seen).toEqual(new Date('2026-10-10T10:00:00Z'))
+    expect(result.unseen).toBeNull()
+    // The old "last seen" time is gone; other times are kept.
+    expect(result.scopes).toEqual(['backup'])
+  })
+
+  it('counts an event that arrived at the very time the page was left as read', async () => {
+    expect((await setUp('2026-10-20T10:00:00Z')).unseen).toEqual(new Date('2026-10-20T10:00:00Z'))
+  })
+
+  it('leaves everything unread when the page was never visited', async () => {
+    const result = await setUp(null)
+
+    expect([result.seen, result.unseen]).toEqual([null, null])
   })
 })
 

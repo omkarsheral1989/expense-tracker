@@ -4,9 +4,9 @@ import { useCachedData } from '../useCachedData'
 import { useCurrentUser } from '../useCurrentUser'
 
 /**
- * Whether an event by another member reached this device since the user last left
- * the Activity page (PRD 5.18): the avatar menu shows a dot while it is true. False
- * until the user's data is open.
+ * Whether an event by another member that reached this device is still unread
+ * (PRD 5.18): the avatar menu shows a dot while it is true. False until the user's
+ * data is open.
  */
 export function useUnreadActivity(): boolean {
   const user = useCurrentUser()

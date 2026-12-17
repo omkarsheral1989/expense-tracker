@@ -4,13 +4,14 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { expenseEvents, syncStatus } from '../../../db/schema.ts'
+import { eventArrivals, expenseEvents } from '../../../db/schema.ts'
 import { ROUTES } from '../../../routes.ts'
 import { activityService } from '../../../services/activityService'
 import { expenseService } from '../../../services/expenseService'
 import { addTestExpense, addTestSettlement, expenseInput, personIdOf } from '../../../testing/expenses.ts'
 import { stubIntersectionObserver } from '../../../testing/intersectionObserver.ts'
 import { renderPage } from '../../../testing/render.tsx'
+import { ExpenseVersionPage } from '../../expenseVersion'
 import { ActivityPage } from '../index.tsx'
 import { useLocation, useNavigate } from 'react-router'
 import { me, priya, renderActivity, rows, setUpActivityTests } from './helpers.tsx'
@@ -32,11 +33,9 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
 beforeEach(async () => {
   await createGroup()
 })
-afterEach(async () => {
+afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
-  // Leaving the page marks it seen a moment later; let that finish before the next test empties the database.
-  await new Promise((resolve) => setTimeout(resolve, 30))
 })
 
 describe('the Activity page while it loads', () => {
@@ -230,64 +229,175 @@ describe('the Activity page', () => {
   })
 })
 
-describe('what is new on the Activity page', () => {
-  it('highlights another member\'s event that arrived after the last time seen, with a dot, and nothing else', async () => {
-    const groupId = (await testDb.db.query.groups.findFirst())!.id
-    await testDb.db.insert(syncStatus).values({ scope: 'activity-seen', lastSyncedAt: new Date('2026-10-20T10:00:00Z') })
-    await addArrivedExpense(groupId, 'Old', new Date('2026-10-19T10:00:00Z'))
+const firstGroupId = async () => (await testDb.db.query.groups.findFirst())!.id
+const markAll = () => screen.getByRole('button', { name: 'Mark all as read' })
+const unreadRows = () => rows().filter((row) => within(row).queryByTestId('unread-dot'))
+const unreadArrivals = async () => (await testDb.db.select().from(eventArrivals)).filter((row) => !row.readAt)
+
+describe('what is unread on the Activity page', () => {
+  it('highlights another member\'s unread event with a dot, and nothing read or the user\'s own', async () => {
+    const groupId = await firstGroupId()
+    await addArrivedExpense(groupId, 'Read', { readAt: new Date() })
     await pause()
-    await addArrivedExpense(groupId, 'New', new Date('2026-10-21T10:00:00Z'))
+    await addArrivedExpense(groupId, 'Unread')
     await pause()
     await addTestExpense(testDb.db, me.email, groupId, { description: 'Mine' })
     renderActivity()
 
     await screen.findByRole('list', { name: 'Activity' })
-    const [mine, fresh, old] = rows()
-    expect(within(fresh).getByTestId('unread-dot')).toBeInTheDocument()
-    expect(fresh.querySelector<HTMLElement>('.ant-card')!.style.background).toContain('color-mix')
-    for (const row of [mine, old]) {
+    const [mine, unread, read] = rows()
+    expect(within(unread).getByTestId('unread-dot')).toBeInTheDocument()
+    expect(unread.querySelector<HTMLElement>('.ant-card')!.style.background).toContain('color-mix')
+    for (const row of [mine, read]) {
       expect(within(row).queryByTestId('unread-dot')).not.toBeInTheDocument()
       expect(row.querySelector<HTMLElement>('.ant-card')!.style.background).toBe('')
     }
   })
 
-  it('highlights everything that arrived on a first visit, but never the user\'s own events', async () => {
-    const groupId = (await testDb.db.query.groups.findFirst())!.id
-    await addArrivedExpense(groupId, 'Hers', new Date('2020-01-01T00:00:00Z'))
-    await pause()
+  it('marks nothing when the user leaves the page', async () => {
+    await addArrivedExpense(await firstGroupId(), 'Hers')
+    const first = renderActivity()
+    await screen.findByRole('list', { name: 'Activity' })
+
+    first.unmount()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    renderActivity()
+
+    await screen.findByRole('list', { name: 'Activity' })
+    expect(unreadRows()).toHaveLength(1)
+    expect(await unreadArrivals()).toHaveLength(1)
+  })
+})
+
+describe('the Mark all as read button', () => {
+  it('is a pill at the end of the header, switched off while the page loads', () => {
+    renderActivity()
+
+    expect(markAll()).toBeDisabled()
+    expect(markAll()).toHaveStyle({ borderRadius: '999px', marginLeft: 'auto' })
+    expect(markAll().previousElementSibling).toBe(screen.getByRole('heading', { name: 'Activity' }))
+  })
+
+  it('stays switched off when nothing is unread', async () => {
+    const groupId = await firstGroupId()
     await addTestExpense(testDb.db, me.email, groupId, { description: 'Mine' })
+    await addArrivedExpense(groupId, 'Read', { readAt: new Date() })
     renderActivity()
 
     await screen.findByRole('list', { name: 'Activity' })
-    const [mine, hers] = rows()
-    expect(within(hers).getByTestId('unread-dot')).toBeInTheDocument()
-    expect(within(mine).queryByTestId('unread-dot')).not.toBeInTheDocument()
+    expect(markAll()).toBeDisabled()
   })
 
-  it('keeps the highlights while the page is open, then marks everything seen when the user leaves', async () => {
-    const groupId = (await testDb.db.query.groups.findFirst())!.id
-    await addArrivedExpense(groupId, 'Hers', new Date('2020-01-01T00:00:00Z'))
-    const page = renderActivity()
-    await screen.findByRole('list', { name: 'Activity' })
-    expect(await testDb.db.select().from(syncStatus).where(eq(syncStatus.scope, 'activity-seen'))).toHaveLength(0)
-    expect(screen.getByTestId('unread-dot')).toBeInTheDocument()
-
-    page.unmount()
-
-    await waitFor(async () => expect(await testDb.db.select().from(syncStatus).where(eq(syncStatus.scope, 'activity-seen'))).toHaveLength(1))
-    expect((await activityService.unreadState(testDb.db, await personIdOf(testDb.db, me.email))).hasUnread).toBe(false)
-  })
-
-  it('starts clean the next visit', async () => {
-    const groupId = (await testDb.db.query.groups.findFirst())!.id
-    await addArrivedExpense(groupId, 'Hers', new Date('2020-01-01T00:00:00Z'))
-    renderActivity().unmount()
-    await waitFor(async () => expect(await testDb.db.select().from(syncStatus)).toHaveLength(1))
-
+  it('reads everything at once, then switches itself off', async () => {
+    const groupId = await firstGroupId()
+    await addArrivedExpense(groupId, 'One')
+    await pause()
+    await addArrivedExpense(groupId, 'Two')
     renderActivity()
-
     await screen.findByRole('list', { name: 'Activity' })
-    expect(screen.queryByTestId('unread-dot')).not.toBeInTheDocument()
+    expect(unreadRows()).toHaveLength(2)
+
+    await userEvent.click(markAll())
+
+    await waitFor(() => expect(unreadRows()).toHaveLength(0))
+    expect(markAll()).toBeDisabled()
+    expect(await unreadArrivals()).toHaveLength(0)
+  })
+
+  it('counts and reads events that are not loaded yet', async () => {
+    const observer = stubIntersectionObserver()
+    const groupId = await firstGroupId()
+    await addArrivedExpense(groupId, 'Oldest')
+    await pause()
+    for (let n = 1; n <= 30; n++) await addTestExpense(testDb.db, me.email, groupId, { description: `E${n}` })
+    renderActivity()
+    await screen.findByRole('list', { name: 'Activity' })
+    expect(unreadRows()).toHaveLength(0)
+    expect(markAll()).toBeEnabled()
+
+    await userEvent.click(markAll())
+
+    await waitFor(() => expect(markAll()).toBeDisabled())
+    observer.reach()
+    await waitFor(() => expect(rows()).toHaveLength(31))
+    expect(unreadRows()).toHaveLength(0)
+    observer.restore()
+  })
+
+  it('clears the rows of later batches too', async () => {
+    const observer = stubIntersectionObserver()
+    const groupId = await firstGroupId()
+    await addArrivedExpense(groupId, 'Oldest')
+    await pause()
+    for (let n = 1; n <= 30; n++) await addTestExpense(testDb.db, me.email, groupId, { description: `E${n}` })
+    renderActivity()
+    await screen.findByRole('list', { name: 'Activity' })
+    observer.reach()
+    await waitFor(() => expect(rows()).toHaveLength(31))
+    expect(unreadRows()).toHaveLength(1)
+
+    await userEvent.click(markAll())
+
+    await waitFor(() => expect(unreadRows()).toHaveLength(0))
+    expect(rows()).toHaveLength(31)
+    observer.restore()
+  })
+})
+
+describe('coming back from a version', () => {
+  /** The Activity page with the real version page behind its rows. */
+  const renderWithVersions = () =>
+    renderPage(<ActivityPage />, {
+      path: ROUTES.activity,
+      extra: [{ path: ROUTES.expenseVersionPattern, element: <ExpenseVersionPage /> }],
+    })
+
+  /** Opens a row and, once it is read and the list read again, holds every later read and goes back. */
+  async function openAndReturn(row: () => HTMLElement) {
+    const reads = vi.spyOn(activityService, 'listActivity')
+    await userEvent.click(within(row()).getByRole('link'))
+    await screen.findByText('This is the current version.')
+    await waitFor(() => expect(reads).toHaveBeenCalled())
+    await reads.mock.results.at(-1)!.value
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    // What shows from here on is what was already remembered.
+    reads.mockImplementation(() => new Promise(() => {}))
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+  }
+
+  it('already shows only that row as read, with no loader', async () => {
+    const groupId = await firstGroupId()
+    await addArrivedExpense(groupId, 'One')
+    await pause()
+    await addArrivedExpense(groupId, 'Two')
+    renderWithVersions()
+    await screen.findByRole('list', { name: 'Activity' })
+
+    await openAndReturn(() => rows()[1])
+
+    expect(screen.queryByRole('status', { name: 'Loading your activity' })).not.toBeInTheDocument()
+    expect(unreadRows()).toHaveLength(1)
+    expect(within(unreadRows()[0]).getByText('Priya added Two')).toBeInTheDocument()
+    expect(markAll()).toBeEnabled()
+  })
+
+  it('shows a row of a later batch as read too, keeping as many rows as were loaded', async () => {
+    const observer = stubIntersectionObserver()
+    const groupId = await firstGroupId()
+    await addArrivedExpense(groupId, 'Oldest')
+    await pause()
+    for (let n = 1; n <= 30; n++) await addTestExpense(testDb.db, me.email, groupId, { description: `E${n}` })
+    renderWithVersions()
+    await screen.findByRole('list', { name: 'Activity' })
+    observer.reach()
+    await waitFor(() => expect(rows()).toHaveLength(31))
+
+    await openAndReturn(() => rows()[30])
+
+    expect(rows()).toHaveLength(31)
+    expect(unreadRows()).toHaveLength(0)
+    expect(markAll()).toBeDisabled()
+    observer.restore()
   })
 })
 
@@ -374,25 +484,6 @@ describe('coming back to the Activity page', () => {
     const navigate = useNavigate()
     return <button onClick={() => navigate(-1)}>Back to Activity</button>
   }
-
-  it('shows the list at once, with no loader, even after leaving marked everything seen', async () => {
-    const groupId = (await testDb.db.query.groups.findFirst())!.id
-    await addArrivedExpense(groupId, 'Hers', new Date('2020-01-01T00:00:00Z'))
-    renderPage(<ActivityPage />, {
-      path: ROUTES.activity,
-      extra: [{ path: ROUTES.expenseVersionPattern, element: <VersionStandIn /> }],
-    })
-    await screen.findByRole('list', { name: 'Activity' })
-    await userEvent.click(within(rows()[0]).getByRole('link'))
-    // Leaving marks everything seen; that must not make the app forget the page.
-    await waitFor(async () => expect(await testDb.db.select().from(syncStatus)).toHaveLength(1))
-
-    await userEvent.click(screen.getByRole('button', { name: 'Back to Activity' }))
-
-    expect(screen.queryByRole('status', { name: 'Loading your activity' })).not.toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'Activity' })).toBeInTheDocument()
-    expect(rows()).toHaveLength(1)
-  })
 
   it('keeps as many rows as it had loaded when it reads again', async () => {
     const observer = stubIntersectionObserver()

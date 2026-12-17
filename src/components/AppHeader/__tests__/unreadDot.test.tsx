@@ -19,7 +19,7 @@ vi.mock('../../../db/client.ts', async (importOriginal) => ({
 const profile = { id: '1', email: 'omkar@gmail.com', name: 'Omkar Sheral' }
 
 function unread(hasUnread: boolean) {
-  return vi.spyOn(activityService, 'unreadState').mockResolvedValue({ seenAt: null, hasUnread })
+  return vi.spyOn(activityService, 'unreadState').mockResolvedValue({ hasUnread })
 }
 
 const dots = (root: ParentNode = document) => root.querySelectorAll('[data-testid="unread-dot"]')
@@ -77,7 +77,7 @@ describe('the unread dot of the avatar menu (PRD 5.18)', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
     expect(dots()).toHaveLength(0)
 
-    spy.mockResolvedValue({ seenAt: null, hasUnread: true })
+    spy.mockResolvedValue({ hasUnread: true })
     useSyncStore.getState().finish()
 
     await waitFor(() => expect(dots()).toHaveLength(1))

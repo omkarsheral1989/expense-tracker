@@ -22,12 +22,12 @@ export function setUpActivityTests() {
     return result.groupId
   }
 
-  /** An expense by Priya (as if a sync brought it in): its event is marked as arrived at `arrivedAt`. */
-  async function addArrivedExpense(groupId: string, description: string, arrivedAt: Date) {
+  /** An expense by Priya (as if a sync brought it in): its event is marked as arrived, unread unless `readAt` is given. */
+  async function addArrivedExpense(groupId: string, description: string, { readAt = null }: { readAt?: Date | null } = {}) {
     const expenseId = await addTestExpense(testDb.db, priya.email, groupId, { description })
     const events = await testDb.db.select().from(expenseEvents)
     const added = events.find((event) => event.expenseId === expenseId)!
-    await testDb.db.insert(eventArrivals).values({ eventId: added.id, arrivedAt })
+    await testDb.db.insert(eventArrivals).values({ eventId: added.id, arrivedAt: new Date(), readAt })
     return { expenseId, eventId: added.id }
   }
 

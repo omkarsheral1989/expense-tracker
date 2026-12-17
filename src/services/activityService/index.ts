@@ -1,13 +1,13 @@
-import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { Database } from '../../db/client.ts'
-import { eventArrivals, expenseEvents, groupMembers, groups, people, syncStatus } from '../../db/schema.ts'
+import { eventArrivals, expenseEvents, groupMembers, groups, people } from '../../db/schema.ts'
 import { shownName } from '../../db/shownName.ts'
 import { SETTLEMENT_CATEGORY } from '../expenseService/constants.ts'
 import { historyEntryOf, peopleReferredBy } from '../expenseService/history.ts'
 import type { ExpensePerson } from '../expenseService/types.ts'
 import { logService } from '../logService'
-import { ACTIVITY_PAGE_SIZE, ACTIVITY_SEEN_SCOPE } from './constants.ts'
+import { ACTIVITY_PAGE_SIZE } from './constants.ts'
 import type { ActivityCursor, ActivityItem, ActivityPage, UnreadState } from './types.ts'
 
 /** The groups the user is in: live groups where they have a live membership. */
@@ -16,7 +16,7 @@ function userGroups(db: Pick<Database, 'select'>, userId: string) {
     .select({ id: groups.id, name: groups.name })
     .from(groupMembers)
     .innerJoin(groups, and(eq(groups.id, groupMembers.groupId), isNull(groups.deletedAt)))
-    // Groups the user deleted on this device have nothing in the feed and nothing unread; a change by another member brings them back (ADR-069).
+    // Groups the user deleted on this device stay in the feed and count as unread (ADR-069).
     .where(and(eq(groupMembers.personId, userId), isNull(groupMembers.deletedAt)))
 }
 
@@ -24,7 +24,7 @@ const activityServiceBase = {
   /**
    * The events of expenses and payments in the user's groups, newest first, one
    * batch at a time (`after` is the previous batch's `next`). Events of groups the
-   * user left, that were deleted, or that the user deleted on this device (ADR-069) are left out (ADR-062).
+   * user left or that were deleted are left out (ADR-062).
    */
   async listActivity(
     db: Database,
@@ -52,6 +52,7 @@ const activityServiceBase = {
         actorPicture: actor.picture,
         restoredFromAt: restoredFrom.occurredAt,
         arrivedAt: eventArrivals.arrivedAt,
+        readAt: eventArrivals.readAt,
       })
       .from(expenseEvents)
       .innerJoin(mine, eq(mine.id, expenseEvents.groupId))
@@ -108,46 +109,55 @@ const activityServiceBase = {
         currency: row.snapshot.currency,
         payment: isPayment ? { payer: personOf(payerId), recipient: personOf(recipientId) } : null,
         people: referred,
-        arrivedAt: row.arrivedAt,
+        unread: !entry.by.isYou && row.arrivedAt !== null && row.readAt === null,
       }
     })
     return { items, next }
   },
 
   /**
-   * When the user last left the Activity page here, and whether an event by
-   * another member reached the device after that (everything counts on a first
-   * visit). Events of groups the user is not in do not count.
+   * Whether an event by another member that reached the device is still unread.
+   * Events of groups the user is not in do not count.
    */
   async unreadState(db: Database, userId: string): Promise<UnreadState> {
-    const [seen] = await db.select().from(syncStatus).where(eq(syncStatus.scope, ACTIVITY_SEEN_SCOPE))
-    const seenAt = seen?.lastSyncedAt ?? null
     const mine = userGroups(db, userId).as('mine')
     const [unread] = await db
       .select({ id: eventArrivals.eventId })
       .from(eventArrivals)
       .innerJoin(expenseEvents, eq(expenseEvents.id, eventArrivals.eventId))
       .innerJoin(mine, eq(mine.id, expenseEvents.groupId))
-      .where(and(ne(expenseEvents.actedBy, userId), seenAt ? gt(eventArrivals.arrivedAt, seenAt) : undefined))
+      .where(and(ne(expenseEvents.actedBy, userId), isNull(eventArrivals.readAt)))
       .limit(1)
-    return { seenAt, hasUnread: Boolean(unread) }
+    return { hasUnread: Boolean(unread) }
   },
 
-  /** Remembers that the user has seen the Activity page up to now. */
-  async markSeen(db: Database): Promise<void> {
-    const at = new Date()
-    await db
-      .insert(syncStatus)
-      .values({ scope: ACTIVITY_SEEN_SCOPE, lastSyncedAt: at })
-      .onConflictDoUpdate({ target: syncStatus.scope, set: { lastSyncedAt: at } })
+  /** Marks one event as read. False when there was nothing to mark: already read, or the user's own event. */
+  async markRead(db: Database, eventId: string): Promise<boolean> {
+    const marked = await db
+      .update(eventArrivals)
+      .set({ readAt: new Date() })
+      .where(and(eq(eventArrivals.eventId, eventId), isNull(eventArrivals.readAt)))
+      .returning({ id: eventArrivals.eventId })
+    return marked.length > 0
+  },
+
+  /** Marks every unread event as read, the ones not on screen too. False when there was none. */
+  async markAllRead(db: Database): Promise<boolean> {
+    const marked = await db
+      .update(eventArrivals)
+      .set({ readAt: new Date() })
+      .where(isNull(eventArrivals.readAt))
+      .returning({ id: eventArrivals.eventId })
+    return marked.length > 0
   },
 }
 
 /**
- * activityService with one log line per action (ADR-048). `markSeen` does not announce a data change (ADR-051): that
- * would make the app forget the Activity page the user has just left, so coming back would show its loader. The page
- * refreshes the avatar menu's dot itself.
+ * activityService with one log line per action (ADR-048). Marking as read does not announce a data change (ADR-051):
+ * that would make the app forget the Activity page while the user is on a version, so coming back would show its loader.
+ * `useMarkActivityRead` reads what shows read state again itself.
  */
 export const activityService: typeof activityServiceBase = logService.logActions(logService.scope('activity'), activityServiceBase, {
-  markSeen: { message: 'Activity marked as seen', params: [] },
+  markRead: { message: 'Activity marked as read', params: ['eventId'] },
+  markAllRead: { message: 'All activity marked as read', params: [] },
 })

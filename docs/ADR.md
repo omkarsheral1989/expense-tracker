@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-_Last updated: 2026-12-16_. Each entry: context, decision, alternatives rejected, consequences. Update an entry (or add a new one) whenever a decision changes.
+_Last updated: 2026-12-17_. Each entry: context, decision, alternatives rejected, consequences. Update an entry (or add a new one) whenever a decision changes.
 
 ## ADR-001: React + Vite, client-only (no Next.js)
 - **Context:** The app stores everything locally and has no server work to do.
@@ -555,7 +555,7 @@ _Last updated: 2026-12-16_. Each entry: context, decision, alternatives rejected
   - **Tests:** `addExpense/__tests__/paymentMethod.test.tsx` (switched off with the note and no account, a working row without note while the user pays, the tip and an unopened picker, no charged field, back on when the user pays again) and `editExpense/__tests__/paymentMethod.test.tsx` (a kept account shown off with "Saving removes this one", cleared by a payer change, removed on save); break-checked by 10 deliberate breaks, all caught.
 
 ## ADR-062: The Activity page
-- **Status:** built (October 2026, branch `activity`). Behavior and copy are in PRD 5.18.
+- **Status:** built (October 2026, branch `activity`). Behavior and copy are in PRD 5.18. Reading changed in December 2026: per event, not per visit (addendum at the end of this entry), which replaces what is said below about the last-seen time.
 - **Context:** every expense event is already recorded in `expense_events` (ADR-042) with a snapshot, a group id and who acted, and ADR-042 named an Activity page as the reason. The user wants one feed across groups with a marker for what is new.
 - **Decision:**
   - **Reading:** `activityService.listActivity(db, userId, { limit, after })` returns `{ items, next }`, keyset-paged like `listExpensesPage` (ADR-058) over `expense_events` joined to live groups where the user has a live membership, ordered by `occurred_at`, `id` descending. The cursor keeps `occurred_at` as the database's text (a JavaScript date would round it, ADR-058). Each item has the event's id, kind, actor (`isYou`, name), time, the group (id, name), and from the snapshot the description, category, amount, currency and whether it is a payment (with the people for the sentence), so a row needs no second read. `ACTIVITY_PAGE_SIZE` is 30. A user who is not a member of an event's group sees nothing of it. The service takes `db` first, validates input with zod, and gets a `logActions` entry (ADR-048).
@@ -566,7 +566,7 @@ _Last updated: 2026-12-16_. Each entry: context, decision, alternatives rejected
   - **Open expense is for Activity only:** the version page's Open expense button is shown only when the row handed over `from: 'activity'` (`cameFromActivity`); from the expense's own History or by address its Back arrow already leads to the expense.
   - **Version page:** its Back arrow uses `useAppNavigate` with `direction: 'back'` to the previous page when it is Activity (ADR-059 pops the history when that page is the one before), else the expense as now; it gains an Open expense `AppLink`. This changes its `backTo` from fixed to "where it came from", passed in router state by the Activity row (`from: 'activity'`) and ignored for any other value.
   - **Row:** `PersonAvatar` as a 20 px badge over the 40 px `CategoryIcon`, for every actor including the user.
-  - **When it is marked seen:** on leaving the page (the page's unmount), not on opening, so the highlights stay while the page is read. The page computes which rows are new from the `seen` time it read when it opened and keeps that for the visit. `markSeen` announces a change (ADR-051) so the menu dot refreshes.
+  - **When it is marked read:** see the addendum below (it was: on leaving the page).
   - **The dot:** the avatar menu (`AppHeader`) reads `unreadState` through `useCachedData` and shows a dot on the avatar and on the "Activity" entry. It refreshes after a finished sync (which already announces, ADR-051) and after `markSeen`.
   - **Page:** `src/pages/activity` at `ROUTES.activity` (`/activity`), built like the group page's list: a hook for the batches that survive leaving and coming back (ADR-058 addendum), a row component per event, the shared `LoadingMessage`, `LoadError` and `CenteredMessage`. Rows link to `ROUTES.expenseVersion` with the event's id.
   - **Wording:** the row's sentence is a pure function beside the page, built from the History's words (`historyHeader`, ADR-043), unit-tested; the lines under an edit are the shared `historyLines`.
@@ -582,6 +582,14 @@ _Last updated: 2026-12-16_. Each entry: context, decision, alternatives rejected
   - **Version and expense pages:** the row hands the version page `{ from: 'activity' }` (`ACTIVITY_FROM`); its Back uses it. Its Open expense is a pill `Button` that hands the expense page `{ backTo: <the version's address> }`, which `ExpenseBand`'s Back uses only when it starts with the same group's address.
   - **Names:** `groupService.shortName` gives "Someone" when nothing is known (the PRD says so now). The badge's initial is from the actor's own name (so "O" for the user, not "Y").
   - **Tests:** `activityService/__tests__` (order, kinds, payments, people, batches and ties, membership, arrivals, unread, markSeen not announcing, logging), `pages/activity/__tests__` (the page, highlights, marking seen, batches, errors, no loader on return, the state handed over; `utils.test.ts`), `useBatches/__tests__`, `AppHeader/__tests__/unreadDot.test.tsx` and the menu tests, `SyncDialog/__tests__`, `syncService/__tests__/groups.test.ts` (new events, own events from another device), `db/__tests__/schema.test.ts` (migration 0013), `expenseVersion/__tests__/fromActivity.test.tsx` and `expense/__tests__/backFromVersion.test.tsx`. Break-checked by about 60 deliberate breaks, all caught except two that are equivalent code (a type check on `backTo` that the prefix check makes redundant, and `useBatches` resetting its state on a new base, which its derived view already does; both mirror the group page's hook).
+
+- **Addendum (December 2026): read per event, not per visit.** The user wanted each activity to become read only when opened, and a way to read them all. The single "last left" time could not say which events were opened.
+  - **Schema (migration 0016, approved):** `event_arrivals.read_at` (`timestamptz`, null while unread); the table stays local only. The migration sets `read_at` to the arrival time for events that had arrived by the old `activity-seen` time, then deletes that `sync_status` row. With no row, everything stays unread.
+  - **Service:** `unreadState` is `{ hasUnread }` (an arrival with no `read_at`, not by the user, in the user's groups); each `listActivity` item has `unread`; `markRead(db, eventId)` and `markAllRead(db)` say whether they changed anything. `markSeen`, `seenAt` and `isNewItem` are gone, and leaving the page does nothing.
+  - **Where an event is read:** the version page, once it has found the version, so every way in counts (the Activity row, the History, the address). Chosen as the least code; only-from-Activity would have needed the same effect plus a check of where the user came from.
+  - **Refreshing:** still not announced (`notifyAfter`), for the reason above. `useMarkActivityRead` refetches the `activity` and `activityUnread` reads, including while off screen, so coming back from a version shows the row already read with no loader. The refetched list holds as many rows as were loaded, so later batches start over from fresh data.
+  - **Button:** "Mark all as read" in the header, a pill (`PILL_RADIUS`, another exception to ADR-016), always shown and switched off when nothing is unread.
+  - **Rejected:** deleting the arrival row when read (no schema change, but `groupDeletionService.restoreIfChanged` reads those rows, ADR-069), marking all of an expense's events when its page opens, and clearing the avatar dot on visiting the page (the user chose: only when nothing is unread).
 
 ## ADR-063: The browser's Back button closes overlays
 - **Status:** built (October 2026, branch `back-closes-overlays`). Behavior is in PRD 5.19.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { moneyService } from '../../../services/moneyService'
 import type { ActivityItem } from '../../../services/activityService/types.ts'
-import { activityDetail, activitySentence, actorName, isNewItem } from '../utils.ts'
+import { activityDetail, activitySentence, actorName } from '../utils.ts'
 
 const priya = { email: 'priya@gmail.com', name: 'Priya Shah', isYou: false, picture: null }
 const you = { email: 'omkar@gmail.com', name: 'Omkar Sheral', isYou: true, picture: null }
@@ -21,7 +21,7 @@ function item(overrides: Partial<ActivityItem> & { kind?: ActivityItem['entry'][
     currency: 'GBP',
     payment: null,
     people: {},
-    arrivedAt: null,
+    unread: false,
     ...rest,
   }
 }
@@ -65,24 +65,5 @@ describe('activityDetail', () => {
   it('has the group and the amount after the event, and for a payment only the group', () => {
     expect(activityDetail(item())).toBe('Goa trip · £45.50')
     expect(activityDetail(item({ payment: { payer: priya, recipient: you } }))).toBe('Goa trip')
-  })
-})
-
-describe('isNewItem', () => {
-  const seen = new Date('2026-10-20T00:00:00Z')
-
-  it('is new when another member\'s event arrived after the time seen', () => {
-    expect(isNewItem(item({ arrivedAt: new Date('2026-10-21T00:00:00Z') }), seen)).toBe(true)
-    expect(isNewItem(item({ arrivedAt: new Date('2026-10-19T00:00:00Z') }), seen)).toBe(false)
-    expect(isNewItem(item({ arrivedAt: seen }), seen)).toBe(false)
-  })
-
-  it('counts everything that arrived on a first visit', () => {
-    expect(isNewItem(item({ arrivedAt: new Date('2020-01-01T00:00:00Z') }), null)).toBe(true)
-  })
-
-  it('is never new for the user\'s own event, or one that never arrived by a sync', () => {
-    expect(isNewItem(item({ by: you, arrivedAt: new Date('2026-10-21T00:00:00Z') }), seen)).toBe(false)
-    expect(isNewItem(item({ arrivedAt: null }), null)).toBe(false)
   })
 })

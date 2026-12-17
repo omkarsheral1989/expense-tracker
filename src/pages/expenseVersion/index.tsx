@@ -1,4 +1,5 @@
 import { Flex } from 'antd'
+import { useEffect } from 'react'
 import { useParams } from 'react-router'
 import { CenteredMessage } from '../../components/CenteredMessage'
 import { LoadingMessage } from '../../components/LoadingMessage'
@@ -7,6 +8,8 @@ import { ROUTES } from '../../routes.ts'
 import { getDb } from '../../db/client.ts'
 import { useCachedData } from '../../hooks/useCachedData'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
+import { useMarkActivityRead } from '../../hooks/useMarkActivityRead'
+import { activityService } from '../../services/activityService'
 import { expenseService } from '../../services/expenseService'
 import { aboveScreenEdge, belowStatusBar, HEADER_TOP_PADDING } from '../../theme/safeArea.ts'
 import { VersionDetails } from './components/VersionDetails'
@@ -31,6 +34,13 @@ export function ExpenseVersionPage() {
     // When the page's data goes out of date it reads it again, and meanwhile keeps showing it.
     { keepPrevious: true },
   )
+
+  // Opening a version reads that activity, however the user got here (PRD 5.18).
+  const markRead = useMarkActivityRead()
+  const found = state.status === 'ready' && Boolean(state.data)
+  useEffect(() => {
+    if (found) void markRead((db) => activityService.markRead(db, eventId))
+  }, [found, eventId, markRead])
 
   // Visitors who are not in the app are sent away by `RequireAuth` before this matters.
   if (!user) return null

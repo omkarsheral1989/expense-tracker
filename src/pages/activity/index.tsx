@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { Button, Empty, Flex, Spin, Typography } from 'antd'
 import { useEffect, useRef } from 'react'
 import { BackButton } from '../../components/BackButton'
@@ -9,67 +8,49 @@ import { getDb } from '../../db/client.ts'
 import { useBatches } from '../../hooks/useBatches'
 import { useAppNavigate } from '../../hooks/useAppNavigate'
 import { useCachedData } from '../../hooks/useCachedData'
-import { PAGE_QUERY_ROOT } from '../../hooks/useCachedData/constants.ts'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
+import { useMarkActivityRead } from '../../hooks/useMarkActivityRead'
 import { ROUTES } from '../../routes.ts'
 import { activityService } from '../../services/activityService'
 import { ACTIVITY_PAGE_SIZE } from '../../services/activityService/constants.ts'
 import type { ActivityCursor } from '../../services/activityService/types.ts'
 import { HEADER_TITLE_STYLE } from '../../theme/headerTitle.ts'
+import { PILL_RADIUS } from '../../theme/radius.ts'
 import { aboveScreenEdge, belowStatusBar, HEADER_TOP_PADDING } from '../../theme/safeArea.ts'
 import { ActivityRow } from './components/ActivityRow'
-import { isNewItem } from './utils.ts'
 
 const { Text, Title } = Typography
 
 /** How far before the end of the list the next batch is asked for: about a screen. */
 const LOAD_MORE_MARGIN = '600px'
 
-/** Leaving the page marks it seen; waits a tick so React's development remount (cleanup, then mount again) cancels it. */
-let pendingSeen: ReturnType<typeof setTimeout> | undefined
-
 /**
  * What happened to expenses and payments across the user's groups, newest first,
- * with the other members' events the user has not seen highlighted (PRD 5.18).
- * Leaving the page marks everything seen.
+ * with the other members' events the user has not read highlighted (PRD 5.18).
+ * An event is read once its version is opened, or with "Mark all as read".
  */
 export function ActivityPage() {
   const user = useCurrentUser()
   const navigate = useAppNavigate()
   const userId = user?.personId ?? ''
-  const client = useQueryClient()
+  const markRead = useMarkActivityRead()
   // How many rows are on screen, so reading the page again keeps the list as long as it was (ADR-058).
   const shown = useRef(0)
 
-  // The page and when the user last left it, read together: the highlights keep that time for the whole visit.
+  // The list and whether anything is unread, loaded or not, which the button needs.
   const { state, retry } = useCachedData(
     async () => {
       const db = await getDb()
       const [page, unread] = await Promise.all([activityService.listActivity(db, userId, { limit: Math.max(ACTIVITY_PAGE_SIZE, shown.current) }), activityService.unreadState(db, userId)])
-      return { page, seenAt: unread.seenAt }
+      return { page, hasUnread: unread.hasUnread }
     },
     'activity', userId,
     { keepPrevious: true },
   )
   const base = state.status === 'ready' ? state.data.page : null
-  const seenAt = state.status === 'ready' ? state.data.seenAt : null
+  const hasUnread = state.status === 'ready' && state.data.hasUnread
   const readNext = async (after: ActivityCursor) => activityService.listActivity(await getDb(), userId, { after })
   const { items, hasMore, loading, failed, loadMore } = useBatches(base, readNext, 'activityBatches', userId)
-
-  // Mark everything seen when the user leaves.
-  useEffect(() => {
-    clearTimeout(pendingSeen)
-    return () => {
-      pendingSeen = setTimeout(
-        () =>
-          void getDb()
-            .then((db) => activityService.markSeen(db))
-            // The avatar menu's dot reads it again; the page itself is left as it is, so coming back is instant.
-            .then(() => client.invalidateQueries({ queryKey: [PAGE_QUERY_ROOT, 'activityUnread'] })),
-        0,
-      )
-    }
-  }, [client])
 
   useEffect(() => {
     shown.current = items.length
@@ -97,6 +78,13 @@ export function ActivityPage() {
         <Title level={3} style={HEADER_TITLE_STYLE}>
           Activity
         </Title>
+        <Button
+          disabled={!hasUnread}
+          onClick={() => void markRead((db) => activityService.markAllRead(db))}
+          style={{ marginLeft: 'auto', borderRadius: PILL_RADIUS }}
+        >
+          Mark all as read
+        </Button>
       </Flex>
     )
   }
@@ -140,7 +128,7 @@ export function ActivityPage() {
     return (
       <Flex vertical gap={8} role="list" aria-label="Activity">
         {items.map((item) => (
-          <ActivityRow key={item.id} item={item} isNew={isNewItem(item, seenAt)} />
+          <ActivityRow key={item.id} item={item} isNew={item.unread} />
         ))}
         {renderEnd()}
       </Flex>

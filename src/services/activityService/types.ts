@@ -22,8 +22,8 @@ export type ActivityItem = {
   payment: { payer: ExpensePerson; recipient: ExpensePerson } | null
   /** Everyone the event's changes refer to, by person id. */
   people: Record<string, ExpensePerson>
-  /** When it reached this device through a sync; null for the user's own actions. */
-  arrivedAt: Date | null
+  /** Another member's event that reached this device and has not been read (PRD 5.18). */
+  unread: boolean
 }
 
 /** Where the next batch starts: just after this event, newest first. The time is the database's text, to the microsecond. */
@@ -36,8 +36,6 @@ export type ActivityPage = {
 }
 
 export type UnreadState = {
-  /** When the user last left the Activity page on this device; null if never. */
-  seenAt: Date | null
-  /** Another member's event reached this device after that time. */
+  /** An event by another member that reached this device is still unread. */
   hasUnread: boolean
 }

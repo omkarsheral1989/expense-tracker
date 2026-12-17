@@ -28,9 +28,3 @@ export function activityDetail(item: ActivityItem): string {
   if (item.payment) return item.groupName
   return `${item.groupName} · ${moneyService.format(item.amountMinor, item.currency)}`
 }
-
-/** Another member's event that reached this device after the user last left the page (PRD 5.18). */
-export function isNewItem(item: ActivityItem, seenAt: Date | null): boolean {
-  if (item.by.isYou || !item.arrivedAt) return false
-  return seenAt === null || item.arrivedAt > seenAt
-}

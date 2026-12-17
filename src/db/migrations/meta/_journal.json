@@ -113,6 +113,13 @@
       "when": 1793478095920,
       "tag": "0015_expense_merchant",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797518485643,
+      "tag": "0016_event_arrivals_read_at",
+      "breakpoints": true
     }
   ]
 }

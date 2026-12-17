@@ -19,7 +19,7 @@ const BADGE_SIZE = 20
 
 type Props = {
   item: ActivityItem
-  /** Another member's event the user has not seen: a faint green wash and a dot. */
+  /** Another member's event the user has not read: a faint green wash and a dot. */
   isNew: boolean
 }
 
