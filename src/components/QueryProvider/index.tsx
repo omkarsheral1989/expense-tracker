@@ -9,8 +9,8 @@ import { createQueryClient } from './client.ts'
 
 const log = logService.scope('cache')
 
-/** The page (`useCachedData`'s `page`) that is read again, not forgotten, after a change while the user is on another page. */
-const REFRESHED_WHEN_LEFT = 'group'
+/** The pages (`useCachedData`'s `page`) that are read again, not forgotten, after a change while the user is on another page: the lists the user scrolls. */
+const REFRESHED_WHEN_LEFT = ['group', 'home']
 
 /**
  * Holds what pages have read, for `useCachedData` (ADR-051), and keeps it true:
@@ -25,10 +25,12 @@ export function QueryProvider({ children }: { children: ReactNode }) {
     const stopChanges = dataChanges.subscribe(() => {
       log.debug('Data changed, refreshing pages')
       void client.invalidateQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'active' })
-      // The group page is read again in the background instead of forgotten, so coming back to it shows every
-      // row it had, where the user left it, with no loader (a forgotten page would start again at the top).
-      client.removeQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'inactive', predicate: (query) => query.queryKey[1] !== REFRESHED_WHEN_LEFT })
-      void client.refetchQueries({ queryKey: [PAGE_QUERY_ROOT, REFRESHED_WHEN_LEFT], type: 'inactive' })
+      // The lists the user scrolls (the group page and the home list) are read again in the background instead of
+      // forgotten, so coming back shows every row they had, where the user left it, with no loader (a forgotten
+      // page would start again at the top).
+      const kept = (query: { queryKey: readonly unknown[] }) => REFRESHED_WHEN_LEFT.includes(String(query.queryKey[1]))
+      client.removeQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'inactive', predicate: (query) => !kept(query) })
+      void client.refetchQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'inactive', predicate: kept })
     })
     let who = identityOf(useAuthStore.getState())
     const stopAuth = useAuthStore.subscribe((state) => {

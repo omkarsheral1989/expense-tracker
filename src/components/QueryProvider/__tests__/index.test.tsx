@@ -76,24 +76,27 @@ describe('QueryProvider', () => {
     expect(await screen.findByText('home: 2')).toBeInTheDocument()
   })
 
-  it('reads the group page again in the background while it is not on screen, so it comes back with its rows and no loader', async () => {
-    const { read, setValue } = setUp()
-    function GroupPage() {
-      const { state } = useCachedData(read, 'group', 'g')
-      return <p>{`group: ${state.status === 'ready' ? state.data : state.status}`}</p>
-    }
-    const view = render(<QueryProvider><GroupPage /></QueryProvider>)
-    await screen.findByText('group: 1')
-    view.rerender(<QueryProvider><p>elsewhere</p></QueryProvider>)
-    setValue(2)
-    await act(async () => dataChanges.announce())
-    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThanOrEqual(2))
+  it.each(['group', 'home'])(
+    'reads the %s page again in the background while it is not on screen, so it comes back with its rows and no loader',
+    async (pageName) => {
+      const { read, setValue } = setUp()
+      function ListPage() {
+        const { state } = useCachedData(read, pageName, 'g')
+        return <p>{`list: ${state.status === 'ready' ? state.data : state.status}`}</p>
+      }
+      const view = render(<QueryProvider><ListPage /></QueryProvider>)
+      await screen.findByText('list: 1')
+      view.rerender(<QueryProvider><p>elsewhere</p></QueryProvider>)
+      setValue(2)
+      await act(async () => dataChanges.announce())
+      await waitFor(() => expect(read.mock.calls.length).toBeGreaterThanOrEqual(2))
 
-    view.rerender(<QueryProvider><GroupPage /></QueryProvider>)
-    // Never the loader, and never the old number: it was read again while the page was away.
-    expect(screen.queryByText('group: loading')).not.toBeInTheDocument()
-    expect(await screen.findByText('group: 2')).toBeInTheDocument()
-  })
+      view.rerender(<QueryProvider><ListPage /></QueryProvider>)
+      // Never the loader, and never the old number: it was read again while the page was away.
+      expect(screen.queryByText('list: loading')).not.toBeInTheDocument()
+      expect(await screen.findByText('list: 2')).toBeInTheDocument()
+    },
+  )
 
   it('does not refresh anything for a change announced before it was mounted, or after it is gone', async () => {
     const { read } = setUp()
