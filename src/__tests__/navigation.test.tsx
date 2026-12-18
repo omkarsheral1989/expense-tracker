@@ -9,6 +9,7 @@ import { dataChanges } from '../db/changes.ts'
 import { expenseService } from '../services/expenseService'
 import { groupService } from '../services/groupService'
 import { ROUTES } from '../routes.ts'
+import { useSyncStore } from '../stores/useSyncStore'
 import { addExpense, continueAsGuest, createGroupWithFriend, OPENING, renderApp, setUpJourneyTests } from './helpers.tsx'
 
 vi.mock('../config.ts', () => ({ GOOGLE_CLIENT_ID: '', REQUIRE_INSTALL: false }))
@@ -118,8 +119,8 @@ describe('moving between pages', () => {
     await screen.findByText(/Priya owes you/)
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await screen.findByText('you are owed')
-    // Something changes (a sync finishes), which drops what the group page remembered; reading the group is slow now.
-    act(() => dataChanges.announce())
+    // A sync finishes, so what the group page remembered is for an older version of the data (its key changes, ADR-051); reading the group is slow now.
+    act(() => useSyncStore.setState({ dataVersion: useSyncStore.getState().dataVersion + 1 }))
     const slow = slowDown('getGroup')
 
     await user.click(screen.getByText('Goa trip'))

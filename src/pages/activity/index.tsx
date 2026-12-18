@@ -6,6 +6,7 @@ import { LoadError } from '../../components/LoadError'
 import { LoadingMessage } from '../../components/LoadingMessage'
 import { getDb } from '../../db/client.ts'
 import { useBatches } from '../../hooks/useBatches'
+import { rowCounts } from '../../hooks/useBatches/rowCounts.ts'
 import { useAppNavigate } from '../../hooks/useAppNavigate'
 import { useCachedData } from '../../hooks/useCachedData'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
@@ -34,14 +35,14 @@ export function ActivityPage() {
   const navigate = useAppNavigate()
   const userId = user?.personId ?? ''
   const markRead = useMarkActivityRead()
-  // How many rows are on screen, so reading the page again keeps the list as long as it was (ADR-058).
-  const shown = useRef(0)
+  // Reading the page again holds as many rows as were on screen, even after the page was left (ADR-058).
+  const rowsName = `activity:${userId}`
 
   // The list and whether anything is unread, loaded or not, which the button needs.
   const { state, retry } = useCachedData(
     async () => {
       const db = await getDb()
-      const [page, unread] = await Promise.all([activityService.listActivity(db, userId, { limit: Math.max(ACTIVITY_PAGE_SIZE, shown.current) }), activityService.unreadState(db, userId)])
+      const [page, unread] = await Promise.all([activityService.listActivity(db, userId, { limit: rowCounts.toRead(rowsName, ACTIVITY_PAGE_SIZE) }), activityService.unreadState(db, userId)])
       return { page, hasUnread: unread.hasUnread }
     },
     'activity', userId,
@@ -53,8 +54,8 @@ export function ActivityPage() {
   const { items, hasMore, loading, failed, loadMore } = useBatches(base, readNext, 'activityBatches', userId)
 
   useEffect(() => {
-    shown.current = items.length
-  }, [items.length])
+    rowCounts.remember(rowsName, items.length)
+  }, [rowsName, items.length])
 
   const end = useRef<HTMLDivElement>(null)
   // Asks for the next batch when the end of the list comes near the view, set up again after each batch.

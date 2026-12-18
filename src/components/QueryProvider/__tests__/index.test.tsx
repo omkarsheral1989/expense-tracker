@@ -52,10 +52,10 @@ describe('QueryProvider', () => {
     const { read, setValue } = setUp()
     const view = render(
       <QueryProvider>
-        <Page name="group" read={read} />
+        <Page name="home" read={read} />
       </QueryProvider>,
     )
-    await screen.findByText('group: 1')
+    await screen.findByText('home: 1')
     // The page is left (another page is open) and the data changes meanwhile.
     view.rerender(
       <QueryProvider>
@@ -67,12 +67,31 @@ describe('QueryProvider', () => {
 
     view.rerender(
       <QueryProvider>
-        <Page name="group" read={read} />
+        <Page name="home" read={read} />
       </QueryProvider>,
     )
 
     // Not the old 1: nothing is remembered for it now.
-    expect(screen.getByText('group: loading')).toBeInTheDocument()
+    expect(screen.getByText('home: loading')).toBeInTheDocument()
+    expect(await screen.findByText('home: 2')).toBeInTheDocument()
+  })
+
+  it('reads the group page again in the background while it is not on screen, so it comes back with its rows and no loader', async () => {
+    const { read, setValue } = setUp()
+    function GroupPage() {
+      const { state } = useCachedData(read, 'group', 'g')
+      return <p>{`group: ${state.status === 'ready' ? state.data : state.status}`}</p>
+    }
+    const view = render(<QueryProvider><GroupPage /></QueryProvider>)
+    await screen.findByText('group: 1')
+    view.rerender(<QueryProvider><p>elsewhere</p></QueryProvider>)
+    setValue(2)
+    await act(async () => dataChanges.announce())
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThanOrEqual(2))
+
+    view.rerender(<QueryProvider><GroupPage /></QueryProvider>)
+    // Never the loader, and never the old number: it was read again while the page was away.
+    expect(screen.queryByText('group: loading')).not.toBeInTheDocument()
     expect(await screen.findByText('group: 2')).toBeInTheDocument()
   })
 

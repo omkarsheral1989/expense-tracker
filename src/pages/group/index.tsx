@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { App, Flex } from 'antd'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useParams } from 'react-router'
 import { getDb } from '../../db/client.ts'
 import { prefetchCachedData, useCachedData } from '../../hooks/useCachedData'
@@ -24,6 +24,7 @@ import { AddExpenseButton } from './components/AddExpenseButton'
 import { BalanceLine } from './components/BalanceLine'
 import { ExpenseList } from './components/ExpenseList'
 import { useExpenseBatches } from './hooks/useExpenseBatches'
+import { rowCounts } from '../../hooks/useBatches/rowCounts.ts'
 import { GroupBand } from './components/GroupBand'
 import { GroupNotFound } from '../../components/GroupNotFound'
 import { MembersSheet } from './components/MembersSheet'
@@ -31,7 +32,7 @@ import { CenteredMessage } from '../../components/CenteredMessage'
 import { LoadingMessage } from '../../components/LoadingMessage'
 import { LoadError } from '../../components/LoadError'
 import { ROUTES } from '../../routes.ts'
-import { backToFrom, GROUP_PAGE, groupPageKey, knownGroupFrom, loadGroupPage } from './utils.ts'
+import { backToFrom, GROUP_PAGE, groupPageKey, groupRowsName, knownGroupFrom, loadGroupPage } from './utils.ts'
 import { EDIT_GROUP_PAGE, editGroupKey, loadGroupToEdit } from '../editGroup/utils.ts'
 import { ADD_EXPENSE_PAGE, addExpenseKey, loadAddExpense } from '../addExpense/utils.ts'
 import { loadSettleUp, SETTLE_UP_PAGE, settleUpKey } from '../settleUp/utils.ts'
@@ -66,9 +67,8 @@ export function GroupPage() {
   const dataVersion = useSyncStore((syncState) => syncState.dataVersion)
   // `keepPrevious`: reading the group again (after a member is added, or a sync)
   // keeps what is shown, so the members sheet stays open instead of flashing the placeholder.
-  // How many expenses are on screen, so a read again keeps the list as long (ADR-058).
-  const shown = useRef(EXPENSE_PAGE_SIZE)
-  const { state, retry } = useCachedData(() => loadGroupPage(userId, id, shown.current), GROUP_PAGE, groupPageKey(userId, id, dataVersion), {
+  // A read (again) holds as many expenses as were on screen, even after the page was left, so the list keeps its length (ADR-058).
+  const { state, retry } = useCachedData(() => loadGroupPage(userId, id, rowCounts.toRead(groupRowsName(userId, id), EXPENSE_PAGE_SIZE)), GROUP_PAGE, groupPageKey(userId, id, dataVersion), {
     keepPrevious: true,
   })
 
@@ -79,8 +79,8 @@ export function GroupPage() {
   )
   const batches = useExpenseBatches(state.status === 'ready' && state.data ? state.data.expenses : null, readNext, `${userId}:${id}`)
   useEffect(() => {
-    shown.current = Math.max(EXPENSE_PAGE_SIZE, batches.items.length)
-  }, [batches.items.length])
+    rowCounts.remember(groupRowsName(userId, id), batches.items.length)
+  }, [userId, id, batches.items.length])
 
   // Read what Edit group, Add expense and Settle up will need while the group is on screen, so their forms open at once (ADR-055).
   const loaded = state.status === 'ready' ? state.data : null

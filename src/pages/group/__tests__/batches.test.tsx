@@ -14,6 +14,10 @@ import { createTestGroup } from '../../../testing/groups.ts'
 import { stubIntersectionObserver } from '../../../testing/intersectionObserver.ts'
 import { renderPage } from '../../../testing/render.tsx'
 import { GroupPage } from '../index.tsx'
+import { groupRowsName, refreshGroupPage } from '../utils.ts'
+import { createQueryClient } from '../../../components/QueryProvider/client.ts'
+import { rowCounts } from '../../../hooks/useBatches/rowCounts.ts'
+import { personIdForEmail } from '../../../testing/ids.ts'
 
 vi.mock('../../../config.ts', () => ({ GOOGLE_CLIENT_ID: '', REQUIRE_INSTALL: true }))
 vi.mock('../../../db/client.ts', async (importOriginal) => {
@@ -201,6 +205,32 @@ describe('the group page with many expenses', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), groupId, { limit: 60 }))
     await waitFor(() => expect(rows()).toHaveLength(60))
     expect(new Set(titles()).size).toBe(60)
+  })
+
+  it('opens again with as many rows as were on screen, even after what the page remembered was forgotten (an edit)', async () => {
+    const groupId = await setUp(70)
+    renderGroup(groupId)
+    await screen.findByRole('region', { name: 'Expenses' })
+    await scrollToEnd(60)
+    // The user opens an expense, edits it and comes back: the page is a new one with an empty cache.
+    cleanup()
+    const spy = vi.spyOn(expenseService, 'listExpensesPage')
+
+    renderGroup(groupId)
+
+    await waitFor(() => expect(rows()).toHaveLength(60))
+    expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), groupId, { limit: 60 })
+  })
+
+  it('reads as many rows as were on screen when a page that goes back to the group reads it first', async () => {
+    const groupId = await setUp(70)
+    const userId = personIdForEmail(me.email)
+    rowCounts.remember(groupRowsName(userId, groupId), 60)
+    const spy = vi.spyOn(expenseService, 'listExpensesPage')
+
+    await refreshGroupPage(createQueryClient(), userId, groupId)
+
+    expect(spy).toHaveBeenCalledWith(expect.anything(), userId, groupId, { limit: 60 })
   })
 
   it('reads at least the first batch size when the page reads again before more was shown', async () => {

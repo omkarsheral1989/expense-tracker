@@ -1,12 +1,16 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { dataChanges } from '../../db/changes.ts'
+import { rowCounts } from '../../hooks/useBatches/rowCounts.ts'
 import { PAGE_QUERY_ROOT } from '../../hooks/useCachedData/constants.ts'
 import { logService } from '../../services/logService'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { createQueryClient } from './client.ts'
 
 const log = logService.scope('cache')
+
+/** The page (`useCachedData`'s `page`) that is read again, not forgotten, after a change while the user is on another page. */
+const REFRESHED_WHEN_LEFT = 'group'
 
 /**
  * Holds what pages have read, for `useCachedData` (ADR-051), and keeps it true:
@@ -21,7 +25,10 @@ export function QueryProvider({ children }: { children: ReactNode }) {
     const stopChanges = dataChanges.subscribe(() => {
       log.debug('Data changed, refreshing pages')
       void client.invalidateQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'active' })
-      client.removeQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'inactive' })
+      // The group page is read again in the background instead of forgotten, so coming back to it shows every
+      // row it had, where the user left it, with no loader (a forgotten page would start again at the top).
+      client.removeQueries({ queryKey: [PAGE_QUERY_ROOT], type: 'inactive', predicate: (query) => query.queryKey[1] !== REFRESHED_WHEN_LEFT })
+      void client.refetchQueries({ queryKey: [PAGE_QUERY_ROOT, REFRESHED_WHEN_LEFT], type: 'inactive' })
     })
     let who = identityOf(useAuthStore.getState())
     const stopAuth = useAuthStore.subscribe((state) => {
@@ -30,6 +37,7 @@ export function QueryProvider({ children }: { children: ReactNode }) {
       who = next
       log.info('Signed in or out, forgetting what pages remembered')
       client.clear()
+      rowCounts.clear()
     })
     return () => {
       stopChanges()

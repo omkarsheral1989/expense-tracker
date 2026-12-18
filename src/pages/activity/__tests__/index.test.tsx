@@ -506,4 +506,21 @@ describe('coming back to the Activity page', () => {
     expect(rows()).toHaveLength(35)
     observer.restore()
   })
+
+  it('opens again with as many rows as were on screen, even after what the page remembered was forgotten', async () => {
+    const observer = stubIntersectionObserver()
+    const groupId = (await testDb.db.query.groups.findFirst())!.id
+    for (let n = 1; n <= 35; n++) await addTestExpense(testDb.db, me.email, groupId, { description: `E${n}` })
+    renderActivity()
+    await screen.findByRole('list', { name: 'Activity' })
+    observer.reach()
+    await waitFor(() => expect(rows()).toHaveLength(35))
+    cleanup()
+
+    renderActivity()
+
+    await screen.findByRole('list', { name: 'Activity' })
+    await waitFor(() => expect(rows()).toHaveLength(35))
+    observer.restore()
+  })
 })

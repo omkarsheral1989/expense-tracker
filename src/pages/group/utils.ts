@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { getDb } from '../../db/client.ts'
 import { ROUTES } from '../../routes.ts'
 import { GROUP_TYPES } from '../../db/constants.ts'
+import { rowCounts } from '../../hooks/useBatches/rowCounts.ts'
 import { prefetchCachedData } from '../../hooks/useCachedData'
 import { balancesService } from '../../services/balancesService'
 import { userBalancesFrom } from '../../services/balancesService/utils.ts'
@@ -18,6 +19,9 @@ export const GROUP_PAGE = 'group'
 
 /** The key of one group page's data for one user; a finished sync (`dataVersion`) makes a new one. */
 export const groupPageKey = (userId: string, groupId: string, dataVersion: number) => `${userId}:${groupId}:${dataVersion}`
+
+/** The name `rowCounts` remembers one group's list under: how many expenses were on screen. */
+export const groupRowsName = (userId: string, groupId: string) => `group:${userId}:${groupId}`
 
 /** What the group page shows, with the first `limit` expenses; null when the user cannot see the group. */
 export async function loadGroupPage(userId: string, groupId: string, limit: number) {
@@ -46,7 +50,7 @@ export async function loadGroupPage(userId: string, groupId: string, limit: numb
  */
 export function refreshGroupPage(client: QueryClient, userId: string, groupId: string) {
   const key = groupPageKey(userId, groupId, useSyncStore.getState().dataVersion)
-  return prefetchCachedData(client, () => loadGroupPage(userId, groupId, EXPENSE_PAGE_SIZE), GROUP_PAGE, key).catch(() => undefined)
+  return prefetchCachedData(client, () => loadGroupPage(userId, groupId, rowCounts.toRead(groupRowsName(userId, groupId), EXPENSE_PAGE_SIZE)), GROUP_PAGE, key).catch(() => undefined)
 }
 
 /**
