@@ -76,7 +76,7 @@ describe('QueryProvider', () => {
     expect(await screen.findByText('home: 2')).toBeInTheDocument()
   })
 
-  it.each(['group', 'home'])(
+  it.each(['group', 'home', 'activity'])(
     'reads the %s page again in the background while it is not on screen, so it comes back with its rows and no loader',
     async (pageName) => {
       const { read, setValue } = setUp()
