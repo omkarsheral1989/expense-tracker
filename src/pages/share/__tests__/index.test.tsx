@@ -2,7 +2,9 @@
 import 'fake-indexeddb/auto'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Route, Routes } from 'react-router'
+import { Route, Routes, useNavigate } from 'react-router'
+import userEvent from '@testing-library/user-event'
+import { slide } from '../../../hooks/useAppNavigate/utils.ts'
 import { getDb } from '../../../db/client.ts'
 import { sharedFiles, type SharedItems } from '../../../pwa/sharedFiles.ts'
 import { ROUTES } from '../../../routes.ts'
@@ -56,6 +58,27 @@ function renderShare() {
   )
 }
 
+/** A stand-in for the browser's or the phone's own Back button: one step back in the history. */
+function BrowserBack() {
+  const navigate = useNavigate()
+  return <button onClick={() => navigate(-1)}>Browser back</button>
+}
+
+/** The landing page as `renderShare` has it, with a button for the browser's Back. */
+function renderShareWithBrowserBack() {
+  return renderPage(
+    <>
+      <Routes>
+        <Route path={ROUTES.share} element={<SharePage />} />
+        <Route path={ROUTES.newExpensePattern} element={<AddExpensePage />} />
+        <Route path={ROUTES.home} element={<div>Page: home</div>} />
+      </Routes>
+      <BrowserBack />
+    </>,
+    { path: ROUTES.share, pattern: '/*' },
+  )
+}
+
 describe('SharePage', () => {
   beforeEach(async () => {
     useAuthStore.setState({ profile: me, token: null })
@@ -81,6 +104,31 @@ describe('SharePage', () => {
     // Nothing else is filled in, and the currency is the group's.
     expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('')
     expect(screen.getByRole('button', { name: /Goa trip/ })).toBeInTheDocument()
+  })
+
+  it('puts the home page under Add expense in the history, so the browser\'s Back from there reaches the list', async () => {
+    await createGroup('Goa trip')
+    await sharedFiles.save(shared())
+    const { currentPath } = renderShareWithBrowserBack()
+    await screen.findByRole('heading', { name: 'Add expense' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+
+    // A share opens the app with only this page in its history: without the home page under it, Back would leave the app.
+    expect(await screen.findByText('Page: home')).toBeInTheDocument()
+    expect(currentPath()).toBe(ROUTES.home)
+    // The list is the entry under Add expense itself, not the share page sending the user there after finding nothing held.
+    expect(logs.lines.map((line) => line.message)).not.toContain('Share page opened with nothing held, going home')
+  })
+
+  it('tells the app that the page under Add expense is the home page, so its Back arrow goes back to it instead of adding another', async () => {
+    await createGroup('Goa trip')
+    await sharedFiles.save(shared())
+    slide.paths.clear()
+    renderShare()
+    await screen.findByRole('heading', { name: 'Add expense' })
+
+    expect(slide.paths.get(0)).toBe(ROUTES.home)
   })
 
   it('removes the held share once it has been taken', async () => {

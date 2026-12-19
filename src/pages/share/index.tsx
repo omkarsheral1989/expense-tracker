@@ -1,7 +1,9 @@
 import { Spin } from 'antd'
 import { App as AntApp } from 'antd'
 import { useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router'
 import { useAppNavigate } from '../../hooks/useAppNavigate'
+import { slide } from '../../hooks/useAppNavigate/utils.ts'
 import { CenteredMessage } from '../../components/CenteredMessage'
 import { MAX_RECEIPTS_PER_EXPENSE } from '../../db/constants.ts'
 import { getDb } from '../../db/client.ts'
@@ -17,13 +19,14 @@ const log = logService.scope('share')
 /**
  * Where the browser lands after another app shared pictures or text with
  * OwnLedger (PRD 5.11). It opens the add-expense page of the most recently
- * active group with the pictures as receipts and the text as notes, or the home
+ * active group (on top of the home page in the history) with the pictures as receipts and the text as notes, or the home
  * page when there is nothing to add or no group to add it to. The held share is
  * removed as soon as it has been taken.
  */
 export function SharePage() {
   const user = useCurrentUser()
   const navigate = useAppNavigate()
+  const plainNavigate = useNavigate()
   const { message } = AntApp.useApp()
   // React runs effects twice in development; a share is taken only once.
   const started = useRef(false)
@@ -56,7 +59,14 @@ export function SharePage() {
           pictures: items.pictures.length,
           leftOut: items.leftOut,
         })
-        navigate(ROUTES.newExpense(groups[0].id), { replace: true, state: { draft: draftFromShare(items) } })
+        // A share opens the app with this page as the only entry of its history, so the home list goes in its place and Add
+        // expense on top of it: Back (the app's arrow, the browser's or the phone's) from the group page, which a save
+        // leads to, then reaches the list instead of leaving the app. Both steps are made at once, so only Add expense shows.
+        plainNavigate(ROUTES.home, { replace: true })
+        // The app has not seen this entry (it is never on screen), so its Back arrow would not know that the page before Add
+        // expense is the list and would add a second one instead of going back to it (ADR-059).
+        slide.paths.set(window.history.state?.idx ?? 0, ROUTES.home)
+        plainNavigate(ROUTES.newExpense(groups[0].id), { state: { draft: draftFromShare(items) } })
       } catch (error) {
         log.error('Share could not be opened', logService.errorFields(error))
         navigate(ROUTES.home, { replace: true })
@@ -65,7 +75,7 @@ export function SharePage() {
       }
     }
     void open(userId)
-  }, [userId, navigate, message])
+  }, [userId, navigate, plainNavigate, message])
 
   return (
     <CenteredMessage>

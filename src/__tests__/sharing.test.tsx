@@ -44,6 +44,30 @@ describe('sharing a receipt into the app', () => {
     expect(await sharedFiles.read()).toBeNull()
   })
 
+  it('leads back to the group list from the group page a saved shared receipt opens', async () => {
+    const { user } = device
+    renderApp(ROUTES.getStarted)
+    await continueAsGuest(user)
+    await createGroupWithFriend(user, 'Goa trip', { name: 'Priya Shah', email: 'priya@gmail.com' })
+    await screen.findByText('Goa trip', {}, OPENING)
+    await sharedFiles.save({
+      pictures: [{ name: 'receipt.png', type: 'image/png', bytes: new Uint8Array([1, 2, 3]).buffer }],
+      notes: 'Beach shack',
+      leftOut: 0,
+      sharedAt: Date.now(),
+    })
+    await reopenApp(ROUTES.share)
+    await screen.findByRole('heading', { name: 'Add expense' }, OPENING)
+    await user.type(screen.getByRole('textbox', { name: 'Description' }), 'Shack')
+    await user.type(screen.getByRole('textbox', { name: 'Amount' }), '30')
+    await user.click(screen.getByRole('button', { name: 'Add expense' }))
+    await screen.findByText('Shack')
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(await screen.findByRole('heading', { name: 'Your groups' }, OPENING)).toBeInTheDocument()
+  })
+
   it('goes home with a message when the user has no group to add the receipt to', async () => {
     const { user } = device
     renderApp(ROUTES.getStarted)
